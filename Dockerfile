@@ -12,7 +12,8 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-bookworm-slim
 WORKDIR /app
-ENV NODE_ENV=production DATA_DIR=/data PORT=3000 MIGRATIONS_DIR=/app/drizzle
+# BODY_SIZE_LIMIT: the owner's spreadsheet is uploaded once to carry the history over (the default is 512K).
+ENV NODE_ENV=production DATA_DIR=/data PORT=3000 MIGRATIONS_DIR=/app/drizzle BODY_SIZE_LIMIT=20M
 COPY --from=build /app/build /app/build
 COPY --from=build /app/node_modules /app/node_modules
 COPY --from=build /app/package.json /app/package.json

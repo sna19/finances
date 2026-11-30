@@ -1,0 +1,349 @@
+import type Database from 'better-sqlite3';
+import { CARRY_DEFAULT, signOf, type Section } from '../balance.js';
+import { evalAmount } from '../money.js';
+import { InputError } from './budget.js';
+import { colName, colNum, type XCell, type XSheet } from './xlsx.js';
+
+/**
+ * Stage 3 — the owner's spreadsheet carried over. A sheet per month, named «MM-YYYY»; a sheet with a word before
+ * the month is the second person's own. Two layouts are read:
+ *  - «new» (2024 on): the balance block on top, then «לפי סוגי הוצאות» — group in A, category in B, plan in C,
+ *    the fact two columns on; in the later months the second person's balance stands beside (columns I–M) and
+ *    their card's purchases with a category of each below;
+ *  - «middle» (2020-12 … 2024-01): «פירוט הוצאות» — category in B, plan in C, fact in E as a sum of the
+ *    purchases written out to the right.
+ * Older sheets have no stable layout and are left out. Nothing here knows a name, a card or a sum of the family.
+ */
+
+export interface ParsedCat {
+	group: string | null;
+	name: string;
+	planExpr: string | null;
+	plan: number | null;
+	factExpr: string | null;
+	fact: number | null;
+}
+export interface ParsedLine {
+	section: Section;
+	label: string;
+	expr: string;
+	amount: number;
+}
+export interface ParsedPart {
+	cats: ParsedCat[];
+	lines: ParsedLine[];
+}
+export interface ParsedMonth {
+	month: string;
+	sheet: string;
+	format: 'new' | 'middle';
+	/** the sheet's main block; null on a sheet that is the second person's own */
+	main: ParsedPart | null;
+	second: ParsedPart | null;
+	warnings: string[];
+}
+export interface Parsed {
+	months: ParsedMonth[];
+	skipped: { sheet: string; reason: string }[];
+}
+
+const SECTION: [RegExp, Section][] = [
+	[/^כר[אט]י[שס]י אשראי/, 'cards'],
+	[/^הוראות קבע/, 'standing'],
+	[/^בנק$/, 'bank'],
+	[/^אחרות$/, 'other'],
+	[/^הכנסות/, 'income']
+];
+const END = /^(לפי אירועים|תשלומים|לבטל)/;
+const txt = (c: XCell | undefined) => (typeof c?.v === 'string' ? c.v.replace(/\s+/g, ' ').trim() : '');
+const num = (c: XCell | undefined) => (typeof c?.v === 'number' && Number.isFinite(c.v) ? c.v : null);
+const agorot = (v: number) => Math.round(v * 100);
+
+/** A formula that is plain arithmetic and gives the cell's own value — then it is the typed breakdown */
+function exprOf(c: XCell | undefined, want: number): string {
+	const plain = String(Math.round(want) / 100);
+	const f = c?.f?.trim();
+	if (!f || !/^[\d\s.+\-*/()]+$/.test(f)) return plain;
+	if (evalAmount(f) === want) return f.replace(/\s+/g, '');
+	// an expense written as «-(a+b)»: the same sum without its minus
+	const inner = /^-\((.*)\)$/.exec(f)?.[1] ?? /^-([\d.]+)$/.exec(f)?.[1];
+	return inner && evalAmount(inner) === want ? inner.replace(/\s+/g, '') : plain;
+}
+
+interface Grid {
+	at: (col: string, row: number) => XCell | undefined;
+	maxRow: number;
+	find: (cols: string[], test: RegExp, from?: number) => { col: string; row: number } | null;
+}
+function grid(s: XSheet): Grid {
+	let maxRow = 0;
+	for (const ref of s.cells.keys()) maxRow = Math.max(maxRow, Number(/\d+$/.exec(ref)![0]));
+	const at = (col: string, row: number) => s.cells.get(`${col}${row}`);
+	return {
+		at,
+		maxRow,
+		find(cols, test, from = 1) {
+			for (let r = from; r <= maxRow; r++) for (const col of cols) if (test.test(txt(at(col, r)))) return { col, row: r };
+			return null;
+		}
+	};
+}
+
+/** The balance block: labels in one column, amounts in another; a label without an amount names the section */
+function balance(g: Grid, labelCol: string, amountCols: string[], from: number, to: number): ParsedLine[] {
+	const count = (col: string) => {
+		let n = 0;
+		for (let r = from; r < to; r++) if (num(g.at(col, r)) !== null && !/INDIRECT|ADDRESS/i.test(g.at(col, r)?.f ?? '')) n++;
+		return n;
+	};
+	const col = amountCols.reduce((best, c) => (count(c) > count(best) ? c : best), amountCols[0]);
+	const out: ParsedLine[] = [];
+	let section: Section = 'cards';
+	for (let r = from; r < to; r++) {
+		const label = txt(g.at(labelCol, r));
+		const v = num(g.at(col, r));
+		const head = SECTION.find(([re]) => re.test(label))?.[1];
+		if (head && v === null) {
+			section = head;
+			continue;
+		}
+		if (!label || v === null || v === 0) continue;
+		// the sheet keeps expenses negative; here the section gives the sign, a refund stays negative
+		const amount = agorot(v * signOf(section));
+		out.push({ section, label, amount, expr: exprOf(g.at(col, r), amount) });
+	}
+	return out;
+}
+
+/** Groups by the sheet's own sums in column A: «=SUM(E22:E29)» is a group's range; its name stands beside it */
+function ranges(g: Grid, from: number, to: number, labelAfter: boolean) {
+	const out: { a: number; b: number; col: string; name: string; sum: number | null }[] = [];
+	for (let r = from; r < to; r++) {
+		const c = g.at('A', r);
+		const m = /^SUM\(([A-Z]+)(\d+):\1(\d+)\)$/i.exec(c?.f?.trim() ?? '');
+		// the middle layout sums the plans (column C) beside the facts: those are not groups
+		if (!m || (labelAfter && m[1].toUpperCase() === 'C')) continue;
+		const [a, b] = [Number(m[2]), Number(m[3])];
+		let name = txt(g.at('A', labelAfter ? r + 1 : r - 1));
+		if (!name) for (let k = a; k <= b && !name; k++) name = txt(g.at('A', k));
+		out.push({ a, b, col: m[1].toUpperCase(), name, sum: num(c) });
+	}
+	return out;
+}
+
+function categories(g: Grid, head: { row: number }, format: 'new' | 'middle', warnings: string[]): ParsedCat[] {
+	// the block ends at the next heading — a row of those words that carries no numbers (a category can be named so)
+	let end = g.maxRow + 1;
+	for (let r = head.row + 1; r <= g.maxRow; r++) {
+		if (!['A', 'B', 'G'].some((c) => END.test(txt(g.at(c, r))))) continue;
+		if (['C', 'D', 'E', 'F'].some((c) => num(g.at(c, r)) !== null)) continue;
+		end = r;
+		break;
+	}
+	const to = Math.min(end, head.row + 90);
+	const rs = ranges(g, head.row + 1, to, format === 'middle');
+	const factCol = rs[0]?.col ?? 'E';
+	// the earliest sheets of the new layout keep the fact in C and no plan at all
+	const planCol = factCol === 'C' ? null : 'C';
+	const cats: ParsedCat[] = [];
+	const got = new Map<string, number>();
+	let blank = 0;
+	for (let r = head.row + 1; r < to && blank < 4; r++) {
+		const name = txt(g.at('B', r));
+		if (!name) {
+			blank++;
+			continue;
+		}
+		blank = 0;
+		const planV = planCol ? num(g.at(planCol, r)) : null;
+		const factC = g.at(factCol, r);
+		const factV = num(factC);
+		const plan = planV ? agorot(planV) : null;
+		const fact = factV ? agorot(factV) : null;
+		const range = rs.find((x) => r >= x.a && r <= x.b);
+		let group = range?.name ?? '';
+		// a row the sheet's sums forgot: the nearest group's name above it
+		if (!range) for (let k = r; k > head.row && !group; k--) group = txt(g.at('A', k));
+		if (range && fact) got.set(range.name, (got.get(range.name) ?? 0) + fact);
+		if (plan === null && fact === null) continue;
+		let factExpr = fact === null ? null : exprOf(factC, fact);
+		if (fact !== null && format === 'middle') {
+			// the purchases are written out to the right of the row: they are the breakdown
+			const parts: number[] = [];
+			for (let k = colNum('Q'); k < colNum('Q') + 120; k++) {
+				const c = g.at(colName(k), r);
+				if (c && c.f === null && typeof c.v === 'number' && c.v) parts.push(c.v);
+			}
+			if (parts.length > 1 && agorot(parts.reduce((s, x) => s + x, 0)) === fact) factExpr = parts.map((x) => String(Math.round(x * 100) / 100)).join('+');
+		}
+		cats.push({ group: group || null, name, plan, planExpr: plan === null || !planCol ? null : exprOf(g.at(planCol, r), plan), fact, factExpr });
+	}
+	for (const x of rs) if (x.sum !== null && x.name && Math.abs(agorot(x.sum) - (got.get(x.name) ?? 0)) > 100 && rs.filter((y) => y.name === x.name).length === 1) warnings.push(`${x.name}: ${Math.round(x.sum)} ≠ ${Math.round((got.get(x.name) ?? 0) / 100)}`);
+	return cats;
+}
+
+/** The second person's purchases under the main blocks: shop, sum, category — summed by category */
+function purchases(g: Grid, from: number): ParsedCat[] {
+	const by = new Map<string, number[]>();
+	let blank = 0;
+	for (let r = from; r <= g.maxRow && blank < 4; r++) {
+		const v = num(g.at('C', r));
+		if (!txt(g.at('B', r)) || v === null) {
+			blank++;
+			continue;
+		}
+		blank = 0;
+		const cat = txt(g.at('E', r)) || '—';
+		by.set(cat, [...(by.get(cat) ?? []), v]);
+	}
+	return [...by].map(([name, list]) => {
+		const fact = agorot(list.reduce((s, x) => s + x, 0));
+		return { group: null, name, plan: null, planExpr: null, fact, factExpr: list.map((x) => String(Math.round(x * 100) / 100)).join('+') };
+	});
+}
+
+export function parseWorkbook(sheets: XSheet[]): Parsed {
+	const out: Parsed = { months: [], skipped: [] };
+	for (const s of sheets) {
+		const m = /^(.*?)\s*(\d\d)-(\d{4})$/.exec(s.name.trim());
+		if (!m) continue; // not a month's sheet: summaries, plans, trips
+		const month = `${m[3]}-${m[2]}`;
+		const own = m[1].trim();
+		if (/^copy/i.test(own)) {
+			out.skipped.push({ sheet: s.name.trim(), reason: 'copy' });
+			continue;
+		}
+		const g = grid(s);
+		const warnings: string[] = [];
+		const headNew = g.find(['A', 'B'], /^לפי סוגי הוצאות/);
+		const headMid = headNew ? null : g.find(['B'], /^פירוט הוצאות/);
+		const head = headNew ?? headMid;
+		if (!head) {
+			out.skipped.push({ sheet: s.name.trim(), reason: 'old' });
+			continue;
+		}
+		const format = headNew ? 'new' : 'middle';
+		const part: ParsedPart = { cats: categories(g, head, format, warnings), lines: [] };
+		let second: ParsedPart | null = null;
+		if (format === 'new') {
+			const bal = g.find(['A', 'B'], /^מאזן/);
+			const stop = Math.min(head.row, g.find(['A', 'B'], /^לפי אירועים/)?.row ?? head.row);
+			if (bal && bal.row < stop) part.lines = balance(g, 'B', ['C', 'E'], bal.row + 1, stop);
+			// the second person beside: their balance in I–M, their purchases under «כרטיס …» in column A
+			const bal2 = g.find(['I', 'J'], /^מאזן/);
+			const buy = g.find(['A'], /^כרטיס/, head.row);
+			if (bal2 || buy) {
+				const stop2 = g.find(['I', 'J'], /^לפי אירועים/, bal2?.row ?? 1)?.row ?? head.row;
+				second = { lines: bal2 ? balance(g, 'J', ['L', 'K'], bal2.row + 1, stop2) : [], cats: buy ? purchases(g, buy.row) : [] };
+			}
+		}
+		out.months.push(own ? { month, sheet: s.name.trim(), format, main: null, second: part, warnings } : { month, sheet: s.name.trim(), format, main: part, second, warnings });
+	}
+	out.months.sort((a, b) => b.month.localeCompare(a.month));
+	dropCopies(out.months);
+	return out;
+}
+
+/**
+ * A sheet is made by copying the last one, and a month that was never filled keeps the old numbers. Going from the
+ * oldest: facts or balance lines that repeat the month before to the agora are a copy, not a month — they are
+ * dropped (the plan stays) and the month says so.
+ */
+function dropCopies(months: ParsedMonth[]) {
+	const sigCats = (p: ParsedPart) => (p.cats.some((c) => c.fact) ? p.cats.filter((c) => c.fact).map((c) => `${c.name}=${c.fact}`).join('|') : '');
+	const sigLines = (p: ParsedPart) => (p.lines.length >= 3 ? p.lines.map((l) => `${l.label}=${l.amount}`).join('|') : '');
+	for (const who of ['main', 'second'] as const) {
+		let prevCats = '';
+		let prevLines = '';
+		let from = '';
+		for (const m of [...months].reverse()) {
+			const p = m[who];
+			if (!p) continue;
+			const [c, l] = [sigCats(p), sigLines(p)];
+			if (c && c === prevCats) {
+				p.cats = p.cats.filter((x) => x.plan !== null).map((x) => ({ ...x, fact: null, factExpr: null }));
+				m.warnings.push(`copy:${who}:cats:${from}`);
+			} else if (c) [prevCats, from] = [c, m.month];
+			if (l && l === prevLines) {
+				p.lines = [];
+				m.warnings.push(`copy:${who}:lines:${from}`);
+			} else if (l) prevLines = l;
+		}
+	}
+}
+
+export interface ImportStats {
+	months: number;
+	categories: number;
+	cells: number;
+	lines: number;
+	/** a person's month that already had numbers here was left as it is */
+	kept: number;
+}
+
+/**
+ * Writes what was read. A person's month that already has categories' numbers (or balance lines) in the app is not
+ * touched. Categories are found by name inside their group or made; the tree follows the latest month, and the
+ * categories that the latest month no longer has go to the archive — they stay in their months and in the report.
+ */
+export function applyImport(db: Database.Database, parsed: Parsed, mainId: number, secondId: number): ImportStats {
+	for (const id of [mainId, secondId]) if (!db.prepare('select 1 from people where id = ?').get(id)) throw new InputError('Нет такого человека');
+	if (mainId === secondId) throw new InputError('Нужны два разных человека');
+	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, kept: 0 };
+	const findCat = db.prepare('select id from categories where person_id = ? and name = ? and is_group = ? and parent_id is ?');
+	const addCat = db.prepare('insert into categories (person_id, parent_id, is_group, name, sort_order) values (?, ?, ?, ?, (select coalesce(max(sort_order), 0) + 1 from categories))');
+	const made = new Set<number>();
+	const idOf = (pid: number, name: string, isGroup: boolean, parent: number | null) => {
+		const have = findCat.get(pid, name, isGroup ? 1 : 0, parent) as { id: number } | undefined;
+		if (have) return have.id;
+		const id = Number(addCat.run(pid, parent, isGroup ? 1 : 0, name).lastInsertRowid);
+		made.add(id);
+		if (!isGroup) stats.categories++;
+		return id;
+	};
+	const hasCells = db.prepare('select 1 from category_months m join categories c on c.id = m.category_id where m.month = ? and c.person_id = ? limit 1');
+	const hasLines = db.prepare('select 1 from lines where month = ? and person_id = ? limit 1');
+	const putCell = db.prepare('insert or replace into category_months (category_id, month, plan_expr, plan, fact_expr, fact) values (?, ?, ?, ?, ?, ?)');
+	const putLine = db.prepare(`insert into lines (month, person_id, section, label, expr, amount, carry, sort_order) values (?, ?, ?, ?, ?, ?, ?, ?)`);
+	db.transaction(() => {
+		const latest = new Map<number, Set<number>>();
+		// newest first: the tree takes the order of the latest month
+		for (const mo of parsed.months) {
+			let any = false;
+			for (const [pid, part] of [[mainId, mo.main], [secondId, mo.second]] as const) {
+				if (!part) continue;
+				if (part.cats.length) {
+					if (hasCells.get(mo.month, pid)) stats.kept++;
+					else {
+						const ids = new Set<number>();
+						for (const c of part.cats) {
+							const parent = c.group ? idOf(pid, c.group, true, null) : null;
+							const id = idOf(pid, c.name, false, parent);
+							ids.add(id);
+							if (parent) ids.add(parent);
+							putCell.run(id, mo.month, c.planExpr, c.plan, c.factExpr, c.fact);
+							stats.cells++;
+						}
+						if (!latest.has(pid)) latest.set(pid, ids);
+						any = true;
+					}
+				}
+				if (part.lines.length) {
+					if (hasLines.get(mo.month, pid)) stats.kept++;
+					else {
+						part.lines.forEach((l, i) => putLine.run(mo.month, pid, l.section, l.label, l.expr, l.amount, CARRY_DEFAULT[l.section], i + 1));
+						stats.lines += part.lines.length;
+						any = true;
+					}
+				}
+			}
+			if (any) stats.months++;
+		}
+		const archive = db.prepare(`update categories set archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`);
+		for (const id of made) {
+			const pid = (db.prepare('select person_id as p from categories where id = ?').get(id) as { p: number }).p;
+			if (!latest.get(pid)?.has(id)) archive.run(id);
+		}
+	})();
+	return stats;
+}

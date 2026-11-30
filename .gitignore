@@ -14,3 +14,4 @@ __pycache__/
 vite.config.ts.timestamp-*
 *.xlsx
 *.pdf
+*.local.test.ts

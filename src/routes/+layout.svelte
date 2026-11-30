@@ -3,12 +3,14 @@
 	import Scale from '@lucide/svelte/icons/scale';
 	import Settings from '@lucide/svelte/icons/settings';
 	import LayoutList from '@lucide/svelte/icons/layout-list';
+	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import { i18n, t } from '#lib/i18n.svelte.js';
 
 	let { children } = $props();
 	const tabs = $derived([
 		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
 		{ href: '/categories', label: t('nav.frame'), icon: LayoutList, on: page.url.pathname.startsWith('/categories') },
+		{ href: '/report', label: t('nav.report'), icon: ChartColumn, on: page.url.pathname.startsWith('/report') },
 		{ href: '/settings', label: t('nav.settings'), icon: Settings, on: page.url.pathname.startsWith('/settings') }
 	]);
 </script>

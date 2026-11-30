@@ -2,7 +2,8 @@
 	import { onMount } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { colorOf, paletteKeys } from '#lib/palette.js';
-	import { i18n, t, type Key } from '#lib/i18n.svelte.js';
+	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
+	import { fmt } from '#lib/money.js';
 
 	/** Who keeps the budget and with what: the two people (name, colour) and their cards, accounts and cash. */
 	interface Person {
@@ -37,6 +38,48 @@
 		return true;
 	}
 	onMount(() => send());
+	// ── the history carried over from the owner's spreadsheet (stage 3) ─────────
+	interface Brief {
+		categories: number;
+		plan: number;
+		fact: number;
+		lines: number;
+	}
+	interface Preview {
+		months: { month: string; sheet: string; format: string; main: Brief | null; second: Brief | null; warnings: string[] }[];
+		skipped: { sheet: string; reason: string }[];
+		stats?: { months: number; categories: number; cells: number; lines: number; kept: number };
+	}
+	let file = $state<File | null>(null);
+	let preview = $state<Preview | null>(null);
+	let mainId = $state<number | null>(null);
+	let reading = $state(false);
+	let importError = $state<string | null>(null);
+	const sh = (a: number) => fmt(Math.round(a / 100) * 100, i18n.locale);
+	const brief = (b: Brief | null) => (b ? [b.categories ? `${b.categories} ${t('import.cats')}, ${t('frame.fact').toLowerCase()} ${sh(b.fact)}` : '', b.lines ? `${b.lines} ${t('import.lines')}` : ''].filter(Boolean).join(' · ') || '—' : '');
+	function warn(w: string): string {
+		const m = /^copy:(main|second):(cats|lines):(.*)$/.exec(w);
+		if (!m) return `${t('import.check')}: ${w}`;
+		return `${t('import.copy')} ${monthName(m[3])} — ${t(m[2] === 'cats' ? 'import.copy.cats' : 'import.copy.lines')}`;
+	}
+	async function upload(mode: 'preview' | 'apply') {
+		if (!file) return;
+		reading = true;
+		importError = null;
+		const second = people.find((p) => p.id !== mainId)?.id;
+		const r = await fetch(`/api/import?mode=${mode}&main=${mainId}&second=${second}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file }).catch(() => null);
+		const j = r ? await r.json().catch(() => ({})) : {};
+		reading = false;
+		if (!r?.ok) return (importError = j.message ?? t('error.net'));
+		preview = j;
+	}
+	function pick(e: Event) {
+		file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
+		preview = null;
+		mainId ??= people[0]?.id ?? null;
+		upload('preview');
+	}
+
 	async function addAccount() {
 		if (draft && (await send({ action: 'account', ...draft }))) draft = null;
 	}
@@ -93,6 +136,48 @@
 	{/each}
 	{#if accounts.some((a) => a.archived)}
 		<label class="joint"><input type="checkbox" bind:checked={showArchived} /> {t('acc.archived')}</label>
+	{/if}
+</section>
+
+<section class="card">
+	<h2>{t('import.title')}</h2>
+	<p class="muted">{t('import.lead')} {t('import.rule')}</p>
+	<div class="arow">
+		<label class="filebtn"><input type="file" accept=".xlsx" onchange={pick} />{t('import.choose')}</label>
+		{#if file}<span class="muted">{file.name}</span>{/if}
+		{#if reading}<span class="muted">{t('import.reading')}</span>{/if}
+	</div>
+	{#if importError}<p class="error" role="alert">{importError}</p>{/if}
+	{#if preview}
+		{@const p = preview}
+		{@const main = people.find((x) => x.id === mainId)}
+		{@const second = people.find((x) => x.id !== mainId)}
+		<label class="joint">{t('import.main')}
+			<select bind:value={mainId} disabled={!!p.stats}>
+				{#each people as x (x.id)}<option value={x.id}>{x.name}</option>{/each}
+			</select>
+		</label>
+		{#if p.stats}
+			<p class="done">{t('import.done')}: {p.stats.months} {t('report.months').toLowerCase()}, {p.stats.categories} {t('import.cats')}, {p.stats.lines} {t('import.lines')}.{#if p.stats.kept} {t('import.kept')}: {p.stats.kept}.{/if}</p>
+		{:else}
+			<button class="primary" disabled={reading || !p.months.length} onclick={() => upload('apply')}>{t('import.apply')} · {p.months.length}</button>
+		{/if}
+		<div class="scroll">
+			<table>
+				<thead><tr><th>{t('import.month')}</th><th>{main?.name}</th><th>{second?.name}</th></tr></thead>
+				<tbody>
+					{#each p.months as m (m.sheet)}
+						<tr>
+							<th>{monthName(m.month)}{#if m.sheet !== `${m.month.slice(5)}-${m.month.slice(0, 4)}`}<small> · {m.sheet}</small>{/if}</th>
+							<td>{brief(m.main)}</td>
+							<td>{brief(m.second)}</td>
+						</tr>
+						{#each m.warnings as w (w)}<tr class="warnrow"><td colspan="3">{warn(w)}</td></tr>{/each}
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		{#if p.skipped.length}<p class="muted">{t('import.skipped')}: {p.skipped.map((x) => x.sheet).join(', ')}</p>{/if}
 	{/if}
 </section>
 
@@ -218,5 +303,61 @@
 	}
 	.error {
 		color: var(--down);
+	}
+	.filebtn {
+		display: inline-flex;
+		align-items: center;
+		min-height: 40px;
+		padding: 0 14px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		cursor: pointer;
+	}
+	.filebtn input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+	}
+	.done {
+		font-weight: 600;
+		color: var(--up);
+	}
+	.scroll {
+		max-height: 420px;
+		margin: 10px 0;
+		overflow: auto;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 13px;
+	}
+	th,
+	td {
+		padding: 6px 10px;
+		text-align: start;
+		vertical-align: top;
+		border-top: 1px solid var(--line);
+		font-weight: 400;
+	}
+	thead th {
+		position: sticky;
+		top: 0;
+		border-top: none;
+		background: var(--surface-2);
+		font-weight: 700;
+	}
+	tbody th {
+		white-space: nowrap;
+		font-weight: 600;
+	}
+	.warnrow td {
+		border-top: none;
+		padding-top: 0;
+		color: var(--muted);
+		font-style: italic;
 	}
 </style>

@@ -1,0 +1,106 @@
+import { strToU8, zipSync } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { openDb } from './db.js';
+import { listPeople, monthLines } from './budget.js';
+import { listCategories, monthCells } from './frame.js';
+import { applyImport, parseWorkbook } from './importSheet.js';
+import { readXlsx, type XSheet } from './xlsx.js';
+
+/** a sheet from «A1: value» pairs; a value starting with «=» is a formula with its cached value after «|» */
+function sheet(name: string, cells: Record<string, string | number>): XSheet {
+	const map = new Map();
+	for (const [ref, raw] of Object.entries(cells)) {
+		if (typeof raw === 'string' && raw.startsWith('=')) {
+			const [f, v] = raw.slice(1).split('|');
+			map.set(ref, { f, v: v === undefined ? null : Number(v) });
+		} else map.set(ref, { v: raw, f: null });
+	}
+	return { name, hidden: false, cells: map };
+}
+
+const newMonth = (name: string, fuel: string) =>
+	sheet(name, {
+		B5: 'מאזן', B6: 'כראישי אשראי', B7: 'Карта один', C7: '=-(1000+500)|-1500', D7: '=C7|-1500', B8: 'Карта два', C8: -200,
+		B9: 'בנק', B10: 'Аренда', C10: -4000, B11: 'הכנסות', B12: 'Зарплата', C12: 9000,
+		B14: 'לפי סוגי הוצאות',
+		A15: 'רכב', B15: 'Топливо', C15: 700, E15: `=${fuel}|${eval(fuel)}`, A16: `=SUM(E15:E16)|${eval(fuel) + 150}`, B16: 'Парковка', C16: 100, E16: 150,
+		A17: 'אוכל', B17: 'Супермаркет', C17: '=1500+500|2000', E17: 2100.5, A18: '=SUM(E17:E18)|2100.5', B18: 'Пусто', C18: 0,
+		B20: 'לפי אירועים', B21: 'Событие', C21: 999
+	});
+
+describe('reading the spreadsheet', () => {
+	it('an .xlsx gives its sheets with values and formulas', () => {
+		const xml = (s: string) => strToU8(`<?xml version="1.0"?>${s}`);
+		const file = zipSync({
+			'xl/workbook.xml': xml('<workbook xmlns:r="x"><sheets><sheet name="10-2026" sheetId="1" r:id="rId1"/><sheet name="Old &amp; hidden" sheetId="2" state="hidden" r:id="rId2"/></sheets></workbook>'),
+			'xl/_rels/workbook.xml.rels': xml('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>'),
+			'xl/sharedStrings.xml': xml('<sst><si><t>Топливо</t></si><si><r><t>два </t></r><r><t>куска</t></r></si></sst>'),
+			'xl/worksheets/sheet1.xml': xml('<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f>330+300</f><v>630</v></c><c r="C1" t="s"><v>1</v></c><c r="D1" t="inlineStr"><is><t>в ячейке</t></is></c><c r="E1" s="3"/></row></sheetData></worksheet>'),
+			'xl/worksheets/sheet2.xml': xml('<worksheet><sheetData/></worksheet>')
+		});
+		const [a, b] = readXlsx(file);
+		expect(a).toMatchObject({ name: '10-2026', hidden: false });
+		expect(Object.fromEntries(a.cells)).toEqual({ A1: { v: 'Топливо', f: null }, B1: { v: 630, f: '330+300' }, C1: { v: 'два куска', f: null }, D1: { v: 'в ячейке', f: null } });
+		expect(b).toMatchObject({ name: 'Old & hidden', hidden: true });
+	});
+
+	it('a month of the new layout: the balance by sections, categories by the sheet\'s own group sums', () => {
+		const p = parseWorkbook([newMonth('10-2026', '330+300'), sheet('Сводка', { A1: 'x' }), sheet('03-2019', { B5: 'что-то' }), sheet('Copy of 01-2023', {})]);
+		expect(p.skipped).toEqual([{ sheet: '03-2019', reason: 'old' }, { sheet: 'Copy of 01-2023', reason: 'copy' }]);
+		expect(p.months).toHaveLength(1);
+		const m = p.months[0];
+		expect(m).toMatchObject({ month: '2026-10', format: 'new', second: null, warnings: [] });
+		expect(m.main!.lines).toEqual([
+			{ section: 'cards', label: 'Карта один', amount: 150000, expr: '1000+500' },
+			{ section: 'cards', label: 'Карта два', amount: 20000, expr: '200' },
+			{ section: 'bank', label: 'Аренда', amount: 400000, expr: '4000' },
+			{ section: 'income', label: 'Зарплата', amount: 900000, expr: '9000' }
+		]);
+		// «Пусто» has neither plan nor fact: not carried; the events block below is not categories
+		expect(m.main!.cats).toEqual([
+			{ group: 'רכב', name: 'Топливо', plan: 70000, planExpr: '700', fact: 63000, factExpr: '330+300' },
+			{ group: 'רכב', name: 'Парковка', plan: 10000, planExpr: '100', fact: 15000, factExpr: '150' },
+			{ group: 'אוכל', name: 'Супермаркет', plan: 200000, planExpr: '1500+500', fact: 210050, factExpr: '2100.5' }
+		]);
+	});
+
+	it('the middle layout, the second person beside and in a sheet of their own; a copied month loses its facts', () => {
+		const middle = sheet('12-2022', {
+			B19: 'פירוט הוצאות', A20: '=SUM(E20:E21)|650', B20: 'Топливо', C20: 600, E20: '=SUM(Q20:AAT20)|500', Q20: 200, S20: 300,
+			A21: 'תחבורה', B21: 'Парковка', C21: 0, E21: 150, G30: 'לבטל'
+		});
+		const beside = newMonth('11-2026', '100+50');
+		Object.entries({ I5: 'מאזן שני', J6: 'כראישי אשראי', J7: 'Её карта', L7: -700, M7: '=L7|-700', J8: 'הכנסות', J9: 'Её зарплата', L9: 5000, A30: 'כרטיס', B30: 'Магазин', C30: 52, E30: 'Еда', B31: 'Кафе', C31: 26.5, E31: 'Еда', B32: 'Салон', C32: 200, E32: 'Красота' }).forEach(([k, v]) =>
+			beside.cells.set(k, typeof v === 'string' && v.startsWith('=') ? { f: v.slice(1).split('|')[0], v: Number(v.split('|')[1]) } : { v, f: null })
+		);
+		const own = newMonth('Она 09-2026', '10+20');
+		const copy = newMonth('12-2026', '100+50');
+		const p = parseWorkbook([middle, beside, own, copy]);
+		expect(p.months.map((m) => [m.month, m.format, !!m.main, !!m.second])).toEqual([['2026-12', 'new', true, false], ['2026-11', 'new', true, true], ['2026-09', 'new', false, true], ['2022-12', 'middle', true, false]]);
+		expect(p.months[3].main!.cats).toEqual([
+			{ group: 'תחבורה', name: 'Топливо', plan: 60000, planExpr: '600', fact: 50000, factExpr: '200+300' },
+			{ group: 'תחבורה', name: 'Парковка', plan: null, planExpr: null, fact: 15000, factExpr: '150' }
+		]);
+		const nov = p.months[1];
+		expect(nov.second!.lines).toEqual([{ section: 'cards', label: 'Её карта', amount: 70000, expr: '700' }, { section: 'income', label: 'Её зарплата', amount: 500000, expr: '5000' }]);
+		expect(nov.second!.cats).toEqual([
+			{ group: null, name: 'Еда', plan: null, planExpr: null, fact: 7850, factExpr: '52+26.5' },
+			{ group: null, name: 'Красота', plan: null, planExpr: null, fact: 20000, factExpr: '200' }
+		]);
+		// December repeats November to the agora: a sheet copied and never filled
+		expect(p.months[0].warnings).toEqual(['copy:main:cats:2026-11', 'copy:main:lines:2026-11']);
+		expect(p.months[0].main).toMatchObject({ lines: [], cats: [{ name: 'Топливо', plan: 70000, fact: null }, { name: 'Парковка', fact: null }, { name: 'Супермаркет', fact: null }] });
+
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, kept: 0 });
+		// a second time nothing doubles: every person's month already has its numbers
+		expect(applyImport(db, p, a.id, b.id)).toMatchObject({ months: 0, cells: 0, lines: 0 });
+		const cats = listCategories(db);
+		// the tree follows the latest month; what only old months have goes to the archive but keeps its numbers
+		expect(cats.filter((c) => c.personId === a.id && !c.archived).map((c) => c.name)).toEqual(['רכב', 'Топливо', 'Парковка', 'אוכל', 'Супермаркет']);
+		expect(cats.filter((c) => c.personId === a.id && c.archived).map((c) => c.name)).toEqual(['תחבורה', 'Топливо', 'Парковка']);
+		expect(monthCells(db, '2022-12')).toHaveLength(2);
+		expect(monthLines(db, '2026-11').filter((l) => l.personId === b.id).map((l) => [l.section, l.label, l.amount, l.carry])).toEqual([['cards', 'Её карта', 70000, 'label'], ['income', 'Её зарплата', 500000, 'label']]);
+	});
+});
