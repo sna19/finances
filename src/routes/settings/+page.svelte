@@ -44,6 +44,9 @@
 		plan: number;
 		fact: number;
 		lines: number;
+		transfers: number;
+		sigCats: string;
+		sigLines: string;
 	}
 	interface Preview {
 		months: { month: string; sheet: string; format: string; main: Brief | null; second: Brief | null; warnings: string[] }[];
@@ -56,8 +59,38 @@
 	let mainId = $state<number | null>(null);
 	let reading = $state(false);
 	let importError = $state<string | null>(null);
+	/** the sheets to carry over; all of them at first */
+	let chosen = $state<Record<string, boolean>>({});
+	const picked = $derived((preview?.months ?? []).filter((m) => chosen[m.sheet]));
+	/**
+	 * A sheet copied from the month before and never filled repeats its numbers: among the chosen months, from the
+	 * oldest, such a repeat is not carried over. A month chosen alone is taken whole.
+	 */
+	const copies = $derived.by(() => {
+		const out: Record<string, string[]> = {};
+		for (const who of ['main', 'second'] as const) {
+			const prev = { sigCats: '', sigLines: '' };
+			const from = { sigCats: '', sigLines: '' };
+			for (const m of [...picked].reverse()) {
+				const b = m[who];
+				if (!b) continue;
+				for (const k of ['sigCats', 'sigLines'] as const) {
+					if (!b[k]) continue;
+					if (b[k] === prev[k]) (out[m.sheet] ??= []).push(`copy:${who}:${k === 'sigCats' ? 'cats' : 'lines'}:${from[k]}`);
+					else [prev[k], from[k]] = [b[k], m.month];
+				}
+			}
+		}
+		return out;
+	});
+	function choose(which: 'all' | 'last' | 'none') {
+		const list = preview?.months ?? [];
+		const last = list[0]?.month;
+		chosen = Object.fromEntries(list.map((m) => [m.sheet, which === 'all' || (which === 'last' && m.month === last)]));
+	}
 	const sh = (a: number) => fmt(Math.round(a / 100) * 100, i18n.locale);
-	const brief = (b: Brief | null) => (b ? [b.categories ? `${b.categories} ${t('import.cats')}, ${t('frame.fact').toLowerCase()} ${sh(b.fact)}` : '', b.lines ? `${b.lines} ${t('import.lines')}` : ''].filter(Boolean).join(' · ') || '—' : '');
+	const brief = (b: Brief | null) =>
+		b ? [b.categories ? `${b.categories} ${t('import.cats')}, ${t('frame.fact').toLowerCase()} ${sh(b.fact)}` : '', b.lines ? `${b.lines} ${t('import.lines')}` : '', b.transfers ? `${t('import.transfers')}: ${b.transfers}` : ''].filter(Boolean).join(' · ') || '—' : '';
 	function warn(w: string): string {
 		const m = /^copy:(main|second):(cats|lines):(.*)$/.exec(w);
 		if (!m) return `${t('import.check')}: ${w}`;
@@ -68,11 +101,15 @@
 		reading = true;
 		importError = null;
 		const second = people.find((p) => p.id !== mainId)?.id;
-		const r = await fetch(`/api/import?mode=${mode}&main=${mainId}&second=${second}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file }).catch(() => null);
+		const sheets = mode === 'apply' ? `&sheets=${encodeURIComponent(picked.map((m) => m.sheet).join('|'))}` : '';
+		const r = await fetch(`/api/import?mode=${mode}&main=${mainId}&second=${second}${sheets}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file }).catch(() => null);
 		const j = r ? await r.json().catch(() => ({})) : {};
 		reading = false;
 		if (!r?.ok) return (importError = j.message ?? t('error.net'));
 		preview = j;
+		if (mode === 'preview') choose('all');
+		// the latest month's cards have become accounts: show them above
+		else await send();
 	}
 	function pick(e: Event) {
 		file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
@@ -161,7 +198,12 @@
 		{#if p.stats}
 			<p class="done">{t('import.done')}: {p.stats.months} {t('report.months').toLowerCase()}, {p.stats.categories} {t('import.cats')}, {p.stats.lines} {t('import.lines')}.{#if p.stats.kept} {t('import.kept')}: {p.stats.kept}.{/if}</p>
 		{:else}
-			<button class="primary" disabled={reading || !p.months.length} onclick={() => upload('apply')}>{t('import.apply')} · {p.months.length}</button>
+			<button class="primary" disabled={reading || !picked.length} onclick={() => upload('apply')}>{t('import.apply')} · {picked.length}</button>
+			<span class="arow">
+				<button class="link" onclick={() => choose('last')}>{t('import.onlyLast')}</button>
+				<button class="link" onclick={() => choose('all')}>{t('import.all')}</button>
+				<button class="link" onclick={() => choose('none')}>{t('import.none')}</button>
+			</span>
 		{/if}
 		<div class="scroll">
 			<table>
@@ -169,11 +211,11 @@
 				<tbody>
 					{#each p.months as m (m.sheet)}
 						<tr>
-							<th>{monthName(m.month)}{#if m.sheet !== `${m.month.slice(5)}-${m.month.slice(0, 4)}`}<small> · {m.sheet}</small>{/if}</th>
+							<th><label class="pickrow"><input type="checkbox" bind:checked={chosen[m.sheet]} disabled={!!p.stats} /> {monthName(m.month)}</label>{#if m.sheet !== `${m.month.slice(5)}-${m.month.slice(0, 4)}`}<small> · {m.sheet}</small>{/if}</th>
 							<td>{brief(m.main)}</td>
 							<td>{brief(m.second)}</td>
 						</tr>
-						{#each m.warnings as w (w)}<tr class="warnrow"><td colspan="3">{warn(w)}</td></tr>{/each}
+						{#each [...m.warnings, ...(chosen[m.sheet] ? (copies[m.sheet] ?? []) : [])] as w (w)}<tr class="warnrow"><td colspan="3">{warn(w)}</td></tr>{/each}
 					{/each}
 				</tbody>
 			</table>
@@ -355,6 +397,12 @@
 	tbody th {
 		white-space: nowrap;
 		font-weight: 600;
+	}
+	.pickrow {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		cursor: pointer;
 	}
 	.warnrow td {
 		border-top: none;

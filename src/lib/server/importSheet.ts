@@ -28,6 +28,8 @@ export interface ParsedLine {
 	label: string;
 	expr: string;
 	amount: number;
+	/** passed to the other person of the sheet: their income line of the same sum is this very money */
+	transfer?: boolean;
 }
 export interface ParsedPart {
 	cats: ParsedCat[];
@@ -267,7 +269,7 @@ export function parseWorkbook(sheets: XSheet[]): Parsed {
 		out.months.push(own ? { month, sheet: s.name.trim(), format, main: null, second: part, warnings } : { month, sheet: s.name.trim(), format, main: part, second, warnings });
 	}
 	out.months.sort((a, b) => b.month.localeCompare(a.month));
-	dropCopies(out.months);
+	out.months.forEach(linkTransfers);
 	return out;
 }
 
@@ -276,9 +278,28 @@ export function parseWorkbook(sheets: XSheet[]): Parsed {
  * oldest: facts or balance lines that repeat the month before to the agora are a copy, not a month — they are
  * dropped (the plan stays) and the month says so.
  */
-function dropCopies(months: ParsedMonth[]) {
-	const sigCats = (p: ParsedPart) => (p.cats.some((c) => c.fact) ? p.cats.filter((c) => c.fact).map((c) => `${c.name}=${c.fact}`).join('|') : '');
-	const sigLines = (p: ParsedPart) => (p.lines.length >= 3 ? p.lines.map((l) => `${l.label}=${l.amount}`).join('|') : '');
+export const sigCats = (p: ParsedPart) => (p.cats.some((c) => c.fact) ? p.cats.filter((c) => c.fact).map((c) => `${c.name}=${c.fact}`).join('|') : '');
+export const sigLines = (p: ParsedPart) => (p.lines.length >= 3 ? p.lines.map((l) => `${l.label}=${l.amount}`).join('|') : '');
+
+/**
+ * Money one of the two passes to the other stands on a sheet twice: an expense of one, an income of the other,
+ * the same sum to the agora. Such a pair is one transfer: the expense is marked, the income line goes — the app
+ * shows it there by itself, and the family's total does not count it. Sums under 100 are too easy to coincide.
+ */
+function linkTransfers(m: ParsedMonth) {
+	if (!m.main || !m.second) return;
+	for (const [from, to] of [[m.main, m.second], [m.second, m.main]] as const) {
+		for (const l of from.lines) {
+			if (l.section === 'income' || l.section === 'start' || l.section === 'cards' || l.amount < 10000) continue;
+			const i = to.lines.findIndex((x) => x.section === 'income' && x.amount === l.amount && !x.transfer);
+			if (i < 0) continue;
+			l.transfer = true;
+			to.lines.splice(i, 1);
+		}
+	}
+}
+
+export function dropCopies(months: ParsedMonth[]) {
 	for (const who of ['main', 'second'] as const) {
 		let prevCats = '';
 		let prevLines = '';
@@ -333,7 +354,11 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 	const hasCells = db.prepare('select 1 from category_months m join categories c on c.id = m.category_id where m.month = ? and c.person_id = ? limit 1');
 	const hasLines = db.prepare('select 1 from lines where month = ? and person_id = ? limit 1');
 	const putCell = db.prepare('insert or replace into category_months (category_id, month, plan_expr, plan, fact_expr, fact) values (?, ?, ?, ?, ?, ?)');
-	const putLine = db.prepare(`insert into lines (month, person_id, section, label, expr, amount, carry, sort_order) values (?, ?, ?, ?, ?, ?, ?, ?)`);
+	const putLine = db.prepare(`insert into lines (month, person_id, section, label, expr, amount, carry, sort_order, transfer_to, account_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+	// the cards of each person's latest month become their cards in the app (when a card of that name is not there yet)
+	const findAcc = db.prepare(`select id from accounts where person_id = ? and name = ? and kind = 'card'`);
+	const addAcc = db.prepare(`insert into accounts (person_id, kind, name, sort_order) values (?, 'card', ?, (select coalesce(max(sort_order), 0) + 1 from accounts))`);
+	const carded = new Set<number>();
 	db.transaction(() => {
 		const latest = new Map<number, Set<number>>();
 		// newest first: the tree takes the order of the latest month
@@ -360,7 +385,13 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 				if (part.lines.length) {
 					if (hasLines.get(mo.month, pid)) stats.kept++;
 					else {
-						part.lines.forEach((l, i) => putLine.run(mo.month, pid, l.section, l.label, l.expr, l.amount, CARRY_DEFAULT[l.section], i + 1));
+						const first = !carded.has(pid) && part.lines.some((l) => l.section === 'cards');
+						if (first) carded.add(pid);
+						part.lines.forEach((l, i) => {
+							let acc: number | null = null;
+							if (first && l.section === 'cards') acc = (findAcc.get(pid, l.label) as { id: number } | undefined)?.id ?? Number(addAcc.run(pid, l.label).lastInsertRowid);
+							putLine.run(mo.month, pid, l.section, l.label, l.expr, l.amount, CARRY_DEFAULT[l.section], i + 1, l.transfer ? (pid === mainId ? secondId : mainId) : null, acc);
+						});
 						stats.lines += part.lines.length;
 						any = true;
 					}

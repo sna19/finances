@@ -4,7 +4,7 @@ import { openDb } from './db.js';
 import { listPeople, monthLines } from './budget.js';
 import { listCategories, monthCells } from './frame.js';
 import { listGoals } from './goals.js';
-import { applyImport, parseWorkbook } from './importSheet.js';
+import { applyImport, dropCopies, parseWorkbook } from './importSheet.js';
 import { readXlsx, type XSheet } from './xlsx.js';
 
 /** a sheet from «A1: value» pairs; a value starting with «=» is a formula with its cached value after «|» */
@@ -77,6 +77,9 @@ describe('reading the spreadsheet', () => {
 		const own = newMonth('Она 09-2026', '10+20');
 		const copy = newMonth('12-2026', '100+50');
 		const p = parseWorkbook([middle, beside, own, copy]);
+		// taken alone, December is a month like any other; among the others it is a copy of November
+		expect(p.months[0].main!.lines).toHaveLength(4);
+		dropCopies(p.months);
 		expect(p.months.map((m) => [m.month, m.format, !!m.main, !!m.second])).toEqual([['2026-12', 'new', true, false], ['2026-11', 'new', true, true], ['2026-09', 'new', false, true], ['2022-12', 'middle', true, false]]);
 		expect(p.months[3].main!.cats).toEqual([
 			{ group: 'תחבורה', name: 'Топливо', plan: 60000, planExpr: '600', fact: 50000, factExpr: '200+300' },
@@ -118,6 +121,23 @@ describe('reading the spreadsheet', () => {
 		expect(applyImport(db, p, a.id, b.id).goals).toBe(3);
 		expect(applyImport(db, p, a.id, b.id).goals).toBe(0);
 		expect(listGoals(db).map((g) => [g.personId, g.name, g.kind, g.due, g.amount])).toEqual([[a.id, 'Страховка машины', 'yearly', '02', 600000], [a.id, 'День рождения', 'yearly', '03', 100000], [a.id, 'Подарки', 'yearly', '12', 80000]]);
+	});
+
+	it('money passed between the two stands on the sheet twice and becomes one transfer; the latest cards become accounts', () => {
+		const m = newMonth('10-2026', '1+2');
+		// he pays her 3000 (his «other», her income of the same sum); her 50 to him is too small to pair
+		Object.entries({ B9: 'אחרות', B10: 'Ей на налог', C10: -3000, B11: 'הכנסות', B12: 'Зарплата', C12: 9000, B13: 'Мелочь', C13: 50, I5: 'מאזן שני', J6: 'כראישי אשראי', J7: 'Её карта', L7: -700, J8: 'אחרות', J9: 'Ему мелочь', L9: -50, J10: 'הכנסות', J11: 'Её зарплата', L11: 5000, J12: 'От него на налог', L12: 3000 }).forEach(([k, v]) => m.cells.set(k, { v, f: null }));
+		const p = parseWorkbook([m]);
+		expect(p.months[0].main!.lines.map((l) => [l.label, l.section, !!l.transfer])).toEqual([['Карта один', 'cards', false], ['Карта два', 'cards', false], ['Ей на налог', 'other', true], ['Зарплата', 'income', false], ['Мелочь', 'income', false]]);
+		expect(p.months[0].second!.lines.map((l) => l.label)).toEqual(['Её карта', 'Ему мелочь', 'Её зарплата']);
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		applyImport(db, p, a.id, b.id);
+		const lines = monthLines(db, '2026-10');
+		expect(lines.find((l) => l.label === 'Ей на налог')).toMatchObject({ personId: a.id, transferTo: b.id, amount: 300000 });
+		const accounts = db.prepare('select person_id as p, name, kind from accounts order by id').all();
+		expect(accounts).toEqual([{ p: a.id, name: 'Карта один', kind: 'card' }, { p: a.id, name: 'Карта два', kind: 'card' }, { p: b.id, name: 'Её карта', kind: 'card' }]);
+		expect(lines.filter((l) => l.section === 'cards').every((l) => l.accountId !== null)).toBe(true);
 	});
 });
 
