@@ -52,7 +52,8 @@
 		months: { month: string; sheet: string; format: string; main: Brief | null; second: Brief | null; warnings: string[] }[];
 		skipped: { sheet: string; reason: string }[];
 		future: number;
-		stats?: { months: number; categories: number; cells: number; lines: number; goals: number; kept: number };
+		trips: number;
+		stats?: { months: number; categories: number; cells: number; lines: number; goals: number; trips: number; kept: number };
 	}
 	let file = $state<File | null>(null);
 	let preview = $state<Preview | null>(null);
@@ -215,12 +216,13 @@
 							<td>{brief(m.main)}</td>
 							<td>{brief(m.second)}</td>
 						</tr>
-						{#each [...m.warnings, ...(chosen[m.sheet] ? (copies[m.sheet] ?? []) : [])] as w (w)}<tr class="warnrow"><td colspan="3">{warn(w)}</td></tr>{/each}
+						{#each [...new Set([...m.warnings, ...(chosen[m.sheet] ? (copies[m.sheet] ?? []) : [])])] as w (w)}<tr class="warnrow"><td colspan="3">{warn(w)}</td></tr>{/each}
 					{/each}
 				</tbody>
 			</table>
 		</div>
 		{#if p.future}<p class="muted">{t('import.future')}: {p.stats ? p.stats.goals : p.future}</p>{/if}
+		{#if p.trips}<p class="muted">{t('import.trips')}: {p.stats ? p.stats.trips : p.trips}</p>{/if}
 		{#if p.skipped.length}<p class="muted">{t('import.skipped')}: {p.skipped.map((x) => x.sheet).join(', ')}</p>{/if}
 	{/if}
 </section>

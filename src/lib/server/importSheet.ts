@@ -51,9 +51,18 @@ export interface ParsedFuture {
 	amount: number;
 	expr: string;
 }
+/** A trip from the sheet of trips: what was spent on each article, by the sheet's first person and the second */
+export interface ParsedTrip {
+	name: string;
+	month: string;
+	items: { article: string; second: boolean; amount: number }[];
+}
 export interface Parsed {
 	months: ParsedMonth[];
 	future: ParsedFuture[];
+	trips: ParsedTrip[];
+	/** shekels for a unit of the trips' currency, as the sheet keeps it */
+	tripRate: number;
 	skipped: { sheet: string; reason: string }[];
 }
 
@@ -231,8 +240,57 @@ function future(sheets: XSheet[]): ParsedFuture[] {
 	return out;
 }
 
+/**
+ * The sheet «תיירות»: a trip a row — a date in A, the name in B, the total in C, then a column an article (their
+ * names in row 2); a row under a trip without a name is the second person's part. Sums beyond the named columns
+ * are single purchases: they go to one last article. A trip with a total only keeps the total.
+ */
+function tripsOf(sheets: XSheet[]): { trips: ParsedTrip[]; tripRate: number } {
+	const s = sheets.find((x) => x.name.trim() === 'תיירות');
+	if (!s) return { trips: [], tripRate: 0 };
+	const g = grid(s);
+	const first = colNum('M');
+	const heads = new Map<number, string>();
+	for (let c = first; c < first + 40; c++) {
+		const h = txt(g.at(colName(c), 2));
+		if (h) heads.set(c, h);
+	}
+	const lastHead = Math.max(first - 1, ...heads.keys());
+	const trips: ParsedTrip[] = [];
+	let cur: ParsedTrip | null = null;
+	for (let r = 3; r <= g.maxRow; r++) {
+		const name = txt(g.at('B', r));
+		const a = g.at('A', r)?.v;
+		if (name) {
+			let month = '';
+			// a spreadsheet date (days from 1899-12-30), or «4.23» — April 2023
+			if (typeof a === 'number' && a > 20000) month = new Date(Date.UTC(1899, 11, 30) + a * 86_400_000).toISOString().slice(0, 7);
+			else if (typeof a === 'number' && a > 0 && a < 13) month = `20${String(Math.round((a % 1) * 100)).padStart(2, '0')}-${String(Math.floor(a)).padStart(2, '0')}`;
+			cur = month ? { name, month, items: [] } : null;
+			if (cur) trips.push(cur);
+		} else if (!cur || r > g.maxRow) continue;
+		if (!cur) continue;
+		const second = !name;
+		let other = 0;
+		let any = false;
+		for (let c = first; c < first + 80; c++) {
+			const v = num(g.at(colName(c), r));
+			if (!v) continue;
+			any = true;
+			if (c <= lastHead && heads.has(c)) cur.items.push({ article: heads.get(c)!, second, amount: agorot(v) });
+			else other += v;
+		}
+		if (other) cur.items.push({ article: '…', second, amount: agorot(other) });
+		const total = num(g.at('C', r));
+		if (!any && !second && total) cur.items.push({ article: 'סה״כ', second, amount: agorot(total) });
+		// a nameless row without numbers ends the trip's rows
+		if (second && !any) cur = null;
+	}
+	return { trips: trips.filter((t) => t.items.length), tripRate: num(g.at('B', 1)) ?? 0 };
+}
+
 export function parseWorkbook(sheets: XSheet[]): Parsed {
-	const out: Parsed = { months: [], future: future(sheets), skipped: [] };
+	const out: Parsed = { months: [], future: future(sheets), ...tripsOf(sheets), skipped: [] };
 	for (const s of sheets) {
 		const m = /^(.*?)\s*(\d\d)-(\d{4})$/.exec(s.name.trim());
 		if (!m) continue; // not a month's sheet: summaries, plans, trips
@@ -327,6 +385,8 @@ export interface ImportStats {
 	lines: number;
 	/** yearly future expenses, taken only when the app has none yet */
 	goals: number;
+	/** trips, taken only when the app has none yet */
+	trips: number;
 	/** a person's month that already had numbers here was left as it is */
 	kept: number;
 }
@@ -339,7 +399,7 @@ export interface ImportStats {
 export function applyImport(db: Database.Database, parsed: Parsed, mainId: number, secondId: number): ImportStats {
 	for (const id of [mainId, secondId]) if (!db.prepare('select 1 from people where id = ?').get(id)) throw new InputError('Нет такого человека');
 	if (mainId === secondId) throw new InputError('Нужны два разных человека');
-	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, goals: 0, kept: 0 };
+	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, goals: 0, trips: 0, kept: 0 };
 	const findCat = db.prepare('select id from categories where person_id = ? and name = ? and is_group = ? and parent_id is ?');
 	const addCat = db.prepare('insert into categories (person_id, parent_id, is_group, name, sort_order) values (?, ?, ?, ?, (select coalesce(max(sort_order), 0) + 1 from categories))');
 	const made = new Set<number>();
@@ -403,6 +463,23 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 			const add = db.prepare(`insert into goals (person_id, name, kind, due, amount_expr, amount, sort_order) values (?, ?, 'yearly', ?, ?, ?, ?)`);
 			parsed.future.forEach((f, i) => add.run(mainId, f.name, f.due, f.expr, f.amount, i + 1));
 			stats.goals = parsed.future.length;
+		}
+		if (parsed.trips.length && !db.prepare('select 1 from trips limit 1').get()) {
+			const addTrip = db.prepare(`insert into trips (name, month, currency, rate) values (?, ?, 'EUR', ?)`);
+			const addArt = db.prepare('insert into trip_articles (trip_id, name, sort_order) values (?, ?, ?)');
+			const addFact = db.prepare(
+				`insert into trip_facts (article_id, person_id, ils_expr, ils) values (?, ?, ?, ?)
+				 on conflict (article_id, person_id) do update set ils = trip_facts.ils + excluded.ils, ils_expr = trip_facts.ils_expr || '+' || excluded.ils_expr`
+			);
+			for (const t of parsed.trips) {
+				const id = Number(addTrip.run(t.name, t.month, parsed.tripRate).lastInsertRowid);
+				const arts = new Map<string, number>();
+				for (const it of t.items) {
+					if (!arts.has(it.article)) arts.set(it.article, Number(addArt.run(id, it.article, arts.size + 1).lastInsertRowid));
+					addFact.run(arts.get(it.article), it.second ? secondId : mainId, String(it.amount / 100), it.amount);
+				}
+			}
+			stats.trips = parsed.trips.length;
 		}
 		const archive = db.prepare(`update categories set archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`);
 		for (const id of made) {

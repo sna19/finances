@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 const now = () =>
 	text()
@@ -157,3 +157,56 @@ export const settings = sqliteTable('settings', {
 	key: text().primaryKey(),
 	value: text().notNull()
 });
+
+/**
+ * A trip as a project with a budget (stage 7): articles of spending with a plan, and what each of the two paid —
+ * in shekels and in the trip's currency at the trip's own rate.
+ */
+export const trips = sqliteTable('trips', {
+	id: integer().primaryKey({ autoIncrement: true }),
+	name: text().notNull(),
+	/** YYYY-MM: when it is */
+	month: text().notNull(),
+	/** the currency spent there besides shekels: EUR, USD… */
+	currency: text().notNull().default('EUR'),
+	/** shekels for one unit of it */
+	rate: real().notNull().default(0),
+	note: text(),
+	/** the future expense that saves for this trip, when one was made from it */
+	goalId: integer(),
+	createdAt: now()
+});
+
+export const tripArticles = sqliteTable(
+	'trip_articles',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		tripId: integer()
+			.notNull()
+			.references(() => trips.id),
+		name: text().notNull(),
+		planExpr: text(),
+		plan: integer(),
+		sortOrder: integer().notNull().default(0)
+	},
+	(t) => [index('trip_articles_trip').on(t.tripId)]
+);
+
+/** What a person paid on an article: a sum in shekels and a sum in the trip's currency, both typed as amounts are */
+export const tripFacts = sqliteTable(
+	'trip_facts',
+	{
+		articleId: integer()
+			.notNull()
+			.references(() => tripArticles.id),
+		personId: integer()
+			.notNull()
+			.references(() => people.id),
+		ilsExpr: text(),
+		ils: integer(),
+		curExpr: text(),
+		/** in hundredths of the currency's unit */
+		cur: integer()
+	},
+	(t) => [primaryKey({ columns: [t.articleId, t.personId] })]
+);

@@ -4,6 +4,7 @@ import { openDb } from './db.js';
 import { listPeople, monthLines } from './budget.js';
 import { listCategories, monthCells } from './frame.js';
 import { listGoals } from './goals.js';
+import { listTrips } from './trips.js';
 import { applyImport, dropCopies, parseWorkbook } from './importSheet.js';
 import { readXlsx, type XSheet } from './xlsx.js';
 
@@ -97,7 +98,7 @@ describe('reading the spreadsheet', () => {
 
 		const { sqlite: db } = openDb(':memory:');
 		const [a, b] = listPeople(db);
-		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, goals: 0, kept: 0 });
+		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, goals: 0, trips: 0, kept: 0 });
 		// a second time nothing doubles: every person's month already has its numbers
 		expect(applyImport(db, p, a.id, b.id)).toMatchObject({ months: 0, cells: 0, lines: 0 });
 		const cats = listCategories(db);
@@ -138,6 +139,32 @@ describe('reading the spreadsheet', () => {
 		const accounts = db.prepare('select person_id as p, name, kind from accounts order by id').all();
 		expect(accounts).toEqual([{ p: a.id, name: 'Карта один', kind: 'card' }, { p: a.id, name: 'Карта два', kind: 'card' }, { p: b.id, name: 'Её карта', kind: 'card' }]);
 		expect(lines.filter((l) => l.section === 'cards').every((l) => l.accountId !== null)).toBe(true);
+	});
+
+	it('the sheet of trips: a trip a row, an article a column, the second person\'s row under it', () => {
+		const tr = sheet('תיירות', {
+			A1: 'EURO', B1: 3.5, M2: 'טיסות', N2: 'בית מלון', O2: 'רכב',
+			A3: 46260, B3: 'Италия', C3: 9999, M3: 7000, N3: '=1000+(500*B1)|2750', O3: 1500.5, AA3: 100, AB3: 50,
+			N4: 600,
+			A5: 4.23, B5: 'Лондон', C5: 12000,
+			A7: 'Older', A8: 43574, B8: 'Без статей', C8: 1531, B9: 'Без даты', C9: 500
+		});
+		const p = parseWorkbook([tr]);
+		expect(p.tripRate).toBe(3.5);
+		expect(p.trips).toEqual([
+			{ name: 'Италия', month: '2026-08', items: [
+				{ article: 'טיסות', second: false, amount: 700000 }, { article: 'בית מלון', second: false, amount: 275000 }, { article: 'רכב', second: false, amount: 150050 }, { article: '…', second: false, amount: 15000 },
+				{ article: 'בית מלון', second: true, amount: 60000 }
+			] },
+			{ name: 'Лондон', month: '2023-04', items: [{ article: 'סה״כ', second: false, amount: 1200000 }] },
+			{ name: 'Без статей', month: '2019-04', items: [{ article: 'סה״כ', second: false, amount: 153100 }] }
+		]);
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		expect(applyImport(db, p, a.id, b.id).trips).toBe(3);
+		expect(applyImport(db, p, a.id, b.id).trips).toBe(0);
+		const list = listTrips(db);
+		expect(list.trips.map((t) => [t.name, t.month, t.rate, t.fact, t.paid[a.id], t.paid[b.id]])).toEqual([['Италия', '2026-08', 3.5, 1200050, 1140050, 60000], ['Лондон', '2023-04', 3.5, 1200000, 1200000, 0], ['Без статей', '2019-04', 3.5, 153100, 153100, 0]]);
 	});
 });
 

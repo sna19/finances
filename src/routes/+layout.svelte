@@ -5,6 +5,7 @@
 	import LayoutList from '@lucide/svelte/icons/layout-list';
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
+	import Plane from '@lucide/svelte/icons/plane';
 	import { i18n, t } from '#lib/i18n.svelte.js';
 
 	let { children } = $props();
@@ -12,6 +13,7 @@
 		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
 		{ href: '/categories', label: t('nav.frame'), icon: LayoutList, on: page.url.pathname.startsWith('/categories') },
 		{ href: '/future', label: t('nav.future'), icon: PiggyBank, on: page.url.pathname.startsWith('/future') },
+		{ href: '/trips', label: t('nav.trips'), icon: Plane, on: page.url.pathname.startsWith('/trips') },
 		{ href: '/report', label: t('nav.report'), icon: ChartColumn, on: page.url.pathname.startsWith('/report') },
 		{ href: '/settings', label: t('nav.settings'), icon: Settings, on: page.url.pathname.startsWith('/settings') }
 	]);
@@ -161,8 +163,12 @@
 			justify-content: space-between;
 		}
 		nav a {
-			min-width: 40px;
+			min-width: 36px;
+			padding: 0 6px;
 			justify-content: center;
+		}
+		.top {
+			gap: 6px;
 		}
 	}
 </style>

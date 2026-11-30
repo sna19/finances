@@ -34,8 +34,8 @@ export async function POST({ request, url }) {
 	} catch {
 		error(400, 'Файл не читается как .xlsx');
 	}
-	const months = parsed.months.map((m) => ({ month: m.month, sheet: m.sheet, format: m.format, main: brief(m.main), second: brief(m.second), warnings: m.warnings }));
-	if (url.searchParams.get('mode') !== 'apply') return json({ months, skipped: parsed.skipped, future: parsed.future.length });
+	const months = parsed.months.map((m) => ({ month: m.month, sheet: m.sheet, format: m.format, main: brief(m.main), second: brief(m.second), warnings: [...m.warnings] }));
+	if (url.searchParams.get('mode') !== 'apply') return json({ months, skipped: parsed.skipped, future: parsed.future.length, trips: parsed.trips.length });
 	try {
 		// only the sheets asked for; a copied month is judged among them — a month taken alone is taken whole
 		const want = url.searchParams.get('sheets');
@@ -46,7 +46,7 @@ export async function POST({ request, url }) {
 		if (url.searchParams.get('future') === '0') parsed.future = [];
 		dropCopies(parsed.months);
 		const stats = applyImport(getSqlite(), parsed, Number(url.searchParams.get('main')), Number(url.searchParams.get('second')));
-		return json({ months, skipped: parsed.skipped, future: parsed.future.length, stats });
+		return json({ months, skipped: parsed.skipped, future: parsed.future.length, trips: parsed.trips.length, stats });
 	} catch (e) {
 		if (e instanceof InputError) error(400, e.message);
 		throw e;
