@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 const now = () =>
 	text()
@@ -70,4 +70,47 @@ export const lines = sqliteTable(
 		updatedAt: now()
 	},
 	(t) => [index('lines_month').on(t.month, t.personId)]
+);
+
+/**
+ * A person's categories of spending (stage 2): each keeps a tree of their own — groups («Машина») with categories
+ * under them («Топливо»), or plain categories without a group. The names are the owner's, in any language.
+ */
+export const categories = sqliteTable(
+	'categories',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		personId: integer()
+			.notNull()
+			.references(() => people.id),
+		/** the group it stands in; null — a group itself, or a category outside the groups */
+		parentId: integer(),
+		isGroup: integer({ mode: 'boolean' }).notNull().default(false),
+		name: text().notNull(),
+		sortOrder: integer().notNull().default(0),
+		archivedAt: text(),
+		createdAt: now()
+	},
+	(t) => [index('categories_person').on(t.personId, t.parentId)]
+);
+
+/**
+ * A category in a month: the frame (plan) and what was spent (fact). Both are typed as amounts are — a number
+ * or a sum of the purchases («330+300») — and kept with their value in agorot.
+ */
+export const categoryMonths = sqliteTable(
+	'category_months',
+	{
+		categoryId: integer()
+			.notNull()
+			.references(() => categories.id),
+		/** YYYY-MM */
+		month: text().notNull(),
+		planExpr: text(),
+		plan: integer(),
+		factExpr: text(),
+		fact: integer(),
+		updatedAt: now()
+	},
+	(t) => [primaryKey({ columns: [t.categoryId, t.month] }), index('category_months_month').on(t.month)]
 );

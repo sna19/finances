@@ -1,0 +1,640 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import Plus from '@lucide/svelte/icons/plus';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import Archive from '@lucide/svelte/icons/archive';
+	import AmountInput from '#lib/AmountInput.svelte';
+	import MonthNav from '#lib/MonthNav.svelte';
+	import ViewSwitch from '#lib/ViewSwitch.svelte';
+	import { frameBalance, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame } from '#lib/frame.js';
+	import { fmt } from '#lib/money.js';
+	import { colorOf } from '#lib/palette.js';
+	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
+	import { api, ui } from '#lib/ui.svelte.js';
+
+	/**
+	 * Stage 2 — the month's frame: each person's categories with a plan and a fact, typed as sums; what is left of
+	 * every category; the frame held against the month's income, and the fact — against what the balance says is
+	 * charged. One person, the other, or both with the family's total.
+	 */
+	interface Person {
+		id: number;
+		name: string;
+		color: string;
+	}
+	interface Data {
+		month: string;
+		people: Person[];
+		categories: Category[];
+		cells: Cell[];
+		money: { personId: number; income: number; received: number; charged: number }[];
+		source: string | null;
+	}
+	let data = $state<Data | null>(null);
+	let problem = $state<string | null>(null);
+	let more = $state<Category | null>(null);
+	/** only the categories that carry a number this month: the long tree folds to what matters */
+	let onlyUsed = $state(false);
+	onMount(() => {
+		try {
+			onlyUsed = localStorage.getItem('finances-only-used') === '1';
+		} catch {
+			/* ignore */
+		}
+	});
+	function toggleUsed() {
+		onlyUsed = !onlyUsed;
+		try {
+			localStorage.setItem('finances-only-used', onlyUsed ? '1' : '0');
+		} catch {
+			/* ignore */
+		}
+	}
+
+	const frames = $derived(data ? data.people.map((p) => personFrame(p.id, data!.categories, data!.cells)) : []);
+	const shown = $derived(ui.view === 'all' ? frames : frames.filter((f) => f.personId === ui.view));
+	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, charged: 0 };
+	const balanceOf = (f: PersonFrame) => frameBalance(f, moneyOf(f.personId).income, moneyOf(f.personId).charged);
+	const family = $derived(
+		frameBalance(
+			{ plan: frames.reduce((s, f) => s + f.plan, 0), fact: frames.reduce((s, f) => s + f.fact, 0) },
+			// what one passed to the other is not the family's income
+			(data?.money ?? []).reduce((s, m) => s + m.income - m.received, 0),
+			(data?.money ?? []).reduce((s, m) => s + m.charged, 0)
+		)
+	);
+	const person = (id: number) => data?.people.find((p) => p.id === id);
+	const tint = (p: Person | undefined) => (p ? colorOf(p.color)[ui.dark ? 'dark' : 'light'] : 'var(--muted)');
+	const sign = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+	const hasPlan = (f: PersonFrame) => f.groups.some((g) => g.rows.some((r) => r.cell?.plan != null));
+
+	async function load(m = ui.month) {
+		try {
+			data = await api(`/api/frame?m=${m}`);
+			ui.month = m;
+			problem = null;
+		} catch (e) {
+			problem = (e as Error).message;
+		}
+	}
+	onMount(() => load());
+
+	/** an action that answers with the whole frame again */
+	async function act(body: Record<string, unknown>) {
+		try {
+			data = await api('/api/frame', { month: ui.month, ...body });
+			problem = null;
+			return true;
+		} catch (e) {
+			problem = (e as Error).message;
+			return false;
+		}
+	}
+	async function setCell(categoryId: number, patch: { planExpr?: string; factExpr?: string }): Promise<string | null> {
+		try {
+			const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, categoryId, ...patch });
+			if (data) data.cells = [...data.cells.filter((c) => c.categoryId !== categoryId), ...(cell ? [cell] : [])];
+			return null;
+		} catch (e) {
+			return (e as Error).message;
+		}
+	}
+	async function addCategory(personId: number, parentId: number | null, isGroup = false) {
+		const before = new Set(data?.categories.map((c) => c.id));
+		if (!(await act({ action: 'category', personId, parentId, isGroup, name: t(isGroup ? 'cat.newGroup' : 'cat.new') }))) return;
+		const made = data?.categories.find((c) => !before.has(c.id));
+		await tick();
+		const el = made && document.querySelector<HTMLInputElement>(`input[data-cat="${made.id}"]`);
+		el?.focus();
+		el?.select();
+	}
+	const rename = (c: Category, name: string) => (name.trim() && name.trim() !== c.name ? act({ action: 'category', id: c.id, name }) : load());
+	async function change(patch: Record<string, unknown>) {
+		if (!more) return;
+		const id = more.id;
+		if (await act({ action: 'category', id, ...patch })) more = patch.archived ? null : (data?.categories.find((c) => c.id === id) ?? null);
+	}
+</script>
+
+{#snippet money(b: FrameBalance, withIncome: boolean)}
+	<dl class="sum">
+		<div><dt>{t('frame.income')}</dt><dd class="num">{fmt(b.income, i18n.locale)}</dd></div>
+		<div><dt>{t('frame.plan')}</dt><dd class="num">{fmt(b.plan, i18n.locale)}</dd></div>
+		<div>
+			<dt>{b.free < 0 ? t('frame.over') : t('frame.free')}</dt>
+			<dd class="num {sign(b.free)}">{fmt(b.free, i18n.locale, { sign: true })}</dd>
+		</div>
+		<div class="sep"><dt>{t('frame.fact')}</dt><dd class="num">{fmt(b.fact, i18n.locale)}</dd></div>
+		<div><dt>{t('frame.left')}</dt><dd class="num {sign(b.left)}">{fmt(b.left, i18n.locale, { sign: true })}</dd></div>
+	</dl>
+	{#if b.charged}
+		<p class="note">
+			{t('frame.charged')}: <span class="num">{fmt(b.charged, i18n.locale)}</span>{#if b.unsorted}
+				{' — '}<span class="num">{fmt(Math.abs(b.unsorted), i18n.locale)}</span> {b.unsorted > 0 ? t('frame.unsorted') : t('frame.oversorted')}{/if}
+		</p>
+	{:else if withIncome && !b.income}
+		<p class="note">{t('frame.noIncome')}</p>
+	{/if}
+{/snippet}
+
+{#snippet block(f: PersonFrame)}
+	{@const p = person(f.personId)}
+	{@const mine = (data?.categories ?? []).filter((c) => c.personId === f.personId)}
+	<section class="person" style:--c={tint(p)} aria-label={p?.name}>
+		<header>
+			<h2><span class="dot"></span>{p?.name}</h2>
+		</header>
+		{@render money(balanceOf(f), true)}
+
+		{#if !mine.length}
+			<p class="note">{t('frame.empty')}</p>
+			<div class="adds">
+				<button class="primary" onclick={() => act({ action: 'seed', personId: f.personId, lang: i18n.lang })}>{t('frame.starter')}</button>
+				<button onclick={() => addCategory(f.personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
+				<button onclick={() => addCategory(f.personId, null)}><Plus size={16} /> {t('cat.add')}</button>
+			</div>
+		{:else}
+			{#if !hasPlan(f) && data?.source}
+				<p class="note banner">{t('frame.noplan')} <button onclick={() => act({ action: 'copyPlan', personId: f.personId })}>{t('frame.copy')} {monthName(data.source)}</button></p>
+			{/if}
+			<div class="grid head" aria-hidden="true">
+				<span>{t('frame.cat')}</span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')}</span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
+			</div>
+			{#each f.groups as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
+				<div class="group">
+					{#if g.group}
+						{@const gr = g.group}
+						<div class="grid ghead">
+							<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
+							<span class="r num">{fmt(g.plan, i18n.locale)}</span>
+							<span class="r num">{fmt(g.fact, i18n.locale)}</span>
+							<span class="r num left {sign(g.plan - g.fact)}">{g.plan || g.fact ? fmt(g.plan - g.fact, i18n.locale, { sign: true }) : ''}</span>
+							<span class="gtools">
+								<button class="icon gadd" aria-label="{t('cat.add')}: {gr.name}" onclick={() => addCategory(f.personId, gr.id)}><Plus size={16} /></button>
+								<button class="icon" aria-label="{t('cat.more')}: {gr.name}" onclick={() => (more = gr)}><Ellipsis size={16} /></button>
+							</span>
+						</div>
+					{/if}
+					{#each g.rows.filter((r) => !onlyUsed || r.plan || r.fact || r.cell) as r (r.cat.id)}
+						<div class="grid row" class:archived={r.cat.archived}>
+							<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
+							<AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(r.cat.id, { planExpr: x })} />
+							<AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(r.cat.id, { factExpr: x })} />
+							<span class="r num left {sign(r.left)}">{r.plan || r.fact ? fmt(r.left, i18n.locale, { sign: true }) : ''}</span>
+							<span class="r num run">{r.fact ? fmt(r.runningFact, i18n.locale) : ''}</span>
+							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
+						</div>
+					{/each}
+				</div>
+			{/each}
+			<div class="grid total">
+				<span>{t('frame.total')}</span>
+				<span class="r num">{fmt(f.plan, i18n.locale)}</span>
+				<span class="r num">{fmt(f.fact, i18n.locale)}</span>
+				<span class="r num left {sign(f.plan - f.fact)}">{fmt(f.plan - f.fact, i18n.locale, { sign: true })}</span>
+				<span class="run"></span><span></span>
+			</div>
+			<div class="adds">
+				<button onclick={() => addCategory(f.personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
+				<button onclick={() => addCategory(f.personId, null)}><Plus size={16} /> {t('cat.add')}</button>
+			</div>
+		{/if}
+	</section>
+{/snippet}
+
+<div class="head">
+	<div>
+		<h1>{t('frame.title')}</h1>
+		<p class="remind">{t('frame.remind')}</p>
+	</div>
+	<MonthNav month={ui.month} onGo={load} />
+</div>
+
+{#if problem}<p class="error" role="alert">{problem}</p>{/if}
+
+{#if data}
+	<ViewSwitch people={data.people} />
+	{#if data.categories.length}
+		<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
+	{/if}
+	{#if ui.view === 'all'}
+		<section class="card">
+			<h2>{t('frame.family')}</h2>
+			{@render money(family, false)}
+		</section>
+	{/if}
+	<div class="blocks" class:two={shown.length > 1}>
+		{#each shown as f (f.personId)}{@render block(f)}{/each}
+	</div>
+{/if}
+
+{#if more}
+	{@const c = more}
+	{@const groups = (data?.categories ?? []).filter((g) => g.isGroup && g.personId === c.personId && !g.archived)}
+	<div class="backdrop" role="presentation" onclick={() => (more = null)}></div>
+	<div class="sheet" role="dialog" aria-label={c.name}>
+		<header><b>{c.name}</b><button class="link" onclick={() => (more = null)}>{t('done')}</button></header>
+		{#if !c.isGroup}
+			<label class="lbl" for="cgroup">{t('cat.group')}</label>
+			<select id="cgroup" value={c.parentId ?? ''} onchange={(e) => change({ parentId: e.currentTarget.value ? Number(e.currentTarget.value) : null })}>
+				<option value="">{t('cat.nogroup')}</option>
+				{#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
+			</select>
+		{/if}
+		<div class="seg">
+			<button onclick={() => change({ move: 'up' })}><ArrowUp size={16} /> {t('cat.up')}</button>
+			<button onclick={() => change({ move: 'down' })}><ArrowDown size={16} /> {t('cat.down')}</button>
+		</div>
+		<button class="quiet" onclick={() => change({ archived: true })}><Archive size={16} /> {t('cat.archive')}</button>
+		<p class="note">{t('cat.archive.hint')}</p>
+	</div>
+{/if}
+
+<style>
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 8px 16px;
+		margin: 8px 0 12px;
+	}
+	h1 {
+		margin: 0;
+		font-size: 26px;
+	}
+	.remind {
+		margin: 2px 0 0;
+		font-size: 13px;
+		font-style: italic;
+		color: var(--muted);
+	}
+	.card,
+	.person {
+		padding: 12px 14px;
+		border-radius: var(--r);
+		background: var(--surface);
+	}
+	.card {
+		margin-bottom: 12px;
+	}
+	h2 {
+		margin: 0;
+		font-size: 18px;
+	}
+	.blocks {
+		display: grid;
+		gap: 12px;
+	}
+	@media (min-width: 1000px) {
+		.blocks.two {
+			grid-template-columns: 1fr 1fr;
+			align-items: start;
+		}
+	}
+	.person {
+		border-inline-start: 4px solid var(--c);
+	}
+	.person h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.dot {
+		flex: none;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: var(--c);
+	}
+	.sum {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 18px;
+		margin: 8px 0 0;
+	}
+	.sum div {
+		display: flex;
+		flex-direction: column;
+	}
+	.sum .sep {
+		padding-inline-start: 18px;
+		border-inline-start: 1px solid var(--line);
+	}
+	.sum dt {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.sum dd {
+		margin: 0;
+		font-weight: 700;
+	}
+	.note {
+		margin: 8px 0 0;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.banner button {
+		border: none;
+		background: none;
+		padding: 0;
+		color: var(--text);
+		font-weight: 700;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	/* one grid for the head, the groups and the rows, so the columns stand under each other */
+	.grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 5.6em 6em 5.4em 5.6em 28px;
+		align-items: center;
+		gap: 2px 4px;
+	}
+	.r {
+		text-align: right;
+		padding-inline: 6px;
+	}
+	.head.grid {
+		margin: 14px 0 2px;
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+	.head.grid span:first-child {
+		padding-inline-start: 8px;
+	}
+	.group {
+		padding: 4px 0;
+		border-top: 1px solid var(--line);
+	}
+	.ghead {
+		font-weight: 700;
+		color: var(--c);
+	}
+	.ghead .num {
+		font-size: 13px;
+	}
+	.name {
+		box-sizing: border-box;
+		width: 100%;
+		min-width: 0;
+		min-height: 34px;
+		padding: 0 8px;
+		border: 1px solid transparent;
+		border-radius: 8px;
+		background: none;
+		text-overflow: ellipsis;
+	}
+	.ghead .name {
+		font-weight: 700;
+		color: var(--c);
+		text-transform: uppercase;
+		font-size: 13px;
+		letter-spacing: 0.03em;
+	}
+	.row .name {
+		padding-inline-start: 16px;
+	}
+	.name:hover {
+		border-color: var(--line);
+	}
+	.name:focus {
+		outline: none;
+		border-color: var(--text);
+		background: var(--bg);
+		color: var(--text);
+	}
+	.left {
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.run {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.archived .name {
+		text-decoration: line-through;
+		color: var(--muted);
+	}
+	.icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 30px;
+		padding: 0;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.gtools {
+		grid-column: 5 / 7;
+		display: flex;
+		justify-content: flex-end;
+		gap: 2px;
+	}
+	.icon.gadd {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.total {
+		padding: 8px 0 2px;
+		border-top: 2px solid var(--line);
+		font-weight: 800;
+	}
+	.total span:first-child {
+		padding-inline-start: 8px;
+	}
+	.adds {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 10px;
+	}
+	.adds button {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 36px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.adds .primary {
+		border: none;
+		background: var(--accent);
+		color: var(--accent-text);
+		font-weight: 700;
+	}
+	/*
+	 * The block's own width decides, not the screen's: two blocks side by side on a computer are each narrow.
+	 * Narrow — the running column goes; a phone — the name takes a line of its own, the numbers stand under it.
+	 */
+	.person {
+		container-type: inline-size;
+	}
+	@container (max-width: 700px) {
+		.grid {
+			grid-template-columns: minmax(0, 1fr) 5.4em 6em 5.6em 58px;
+		}
+		.run {
+			display: none !important;
+		}
+		.gtools {
+			grid-column: 5;
+		}
+		.row > .icon {
+			justify-self: end;
+		}
+	}
+	@container (max-width: 470px) {
+		.grid {
+			grid-template-columns: 1fr 1fr 1fr 28px;
+		}
+		.head.grid span:first-child {
+			display: none;
+		}
+		.row,
+		.ghead,
+		.total {
+			padding-bottom: 4px;
+		}
+		.row > .name,
+		.total > span:first-child {
+			grid-column: 1 / 4;
+			grid-row: 1;
+		}
+		.ghead > .name {
+			grid-column: 1 / 3;
+			grid-row: 1;
+		}
+		.ghead > .gtools {
+			grid-column: 3 / 5;
+			grid-row: 1;
+		}
+		.row > .icon {
+			grid-column: 4;
+			grid-row: 1;
+		}
+		.row > :global(input:nth-child(2)),
+		.ghead > :nth-child(2),
+		.total > :nth-child(2) {
+			grid-column: 1;
+			grid-row: 2;
+		}
+		.row > :global(input:nth-child(3)),
+		.ghead > :nth-child(3),
+		.total > :nth-child(3) {
+			grid-column: 2;
+			grid-row: 2;
+		}
+		.row > .left,
+		.ghead > .left,
+		.total > .left {
+			grid-column: 3;
+			grid-row: 2;
+		}
+		.row .name {
+			padding-inline-start: 8px;
+			font-weight: 600;
+		}
+	}
+	.used {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0 0 10px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.error {
+		padding: 8px 12px;
+		border-radius: 10px;
+		background: var(--surface);
+		color: var(--down);
+	}
+	.backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 20;
+		background: rgb(0 0 0 / 0.35);
+	}
+	.sheet {
+		position: fixed;
+		inset-inline: 0;
+		bottom: 0;
+		z-index: 21;
+		max-width: 560px;
+		margin: 0 auto;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 10px 16px calc(env(safe-area-inset-bottom) + 16px);
+		border-radius: 16px 16px 0 0;
+		background: var(--surface);
+		box-shadow: 0 -10px 30px rgb(0 0 0 / 0.2);
+	}
+	.sheet header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		min-height: 40px;
+	}
+	.link,
+	.quiet {
+		border: none;
+		background: none;
+		cursor: pointer;
+	}
+	.link {
+		font-weight: 600;
+	}
+	.quiet {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-height: 44px;
+		color: var(--muted);
+	}
+	.lbl {
+		font-size: 13px;
+		color: var(--muted);
+	}
+	select {
+		min-height: 42px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+	}
+	.seg {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 10px;
+		background: var(--surface-2);
+	}
+	.seg button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-height: 40px;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		cursor: pointer;
+	}
+</style>

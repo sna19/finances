@@ -2,13 +2,14 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import LineRow from '#lib/LineRow.svelte';
+	import MonthNav from '#lib/MonthNav.svelte';
+	import ViewSwitch from '#lib/ViewSwitch.svelte';
+	import { api, ui } from '#lib/ui.svelte.js';
 	import { CARRIES, familyBalance, personBalance, type Line, type PersonBalance, type Section } from '#lib/balance.js';
-	import { addMonths, fmt, isMonth, thisMonth } from '#lib/money.js';
+	import { fmt, isMonth } from '#lib/money.js';
 	import { colorOf, paletteKeys } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 
@@ -30,10 +31,10 @@
 		months: string[];
 		source: string | null;
 	}
-	let month = $state(thisMonth());
+	let month = $state(ui.month);
 	let data = $state<Data | null>(null);
 	let problem = $state<string | null>(null);
-	let view = $state<number | 'all'>('all');
+	const view = $derived(ui.view);
 	let more = $state<Line | null>(null);
 	let note = $state('');
 
@@ -42,19 +43,12 @@
 	const shown = $derived(view === 'all' ? balances : balances.filter((b) => b.personId === view));
 	const person = (id: number | null) => data?.people.find((p) => p.id === id);
 	const firstRun = $derived(!!data && !data.accounts.length && !data.months.length);
-	const dark = $state({ on: false });
+	const dark = $derived({ on: ui.dark });
 
-	async function api(url: string, body?: unknown) {
-		const r = await fetch(url, body === undefined ? undefined : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
-		if (!r) throw new Error(t('error.net'));
-		const j = await r.json().catch(() => ({}));
-		if (!r.ok) throw new Error(j.message ?? t('error.net'));
-		return j;
-	}
 	async function load(m = month) {
 		try {
 			data = await api(`/api/month?m=${m}`);
-			month = m;
+			month = ui.month = m;
 			problem = null;
 			replaceState(`/?m=${m}`, {});
 		} catch (e) {
@@ -63,25 +57,8 @@
 	}
 	onMount(() => {
 		const m = page.url.searchParams.get('m');
-		try {
-			const v = JSON.parse(localStorage.getItem('finances-view') ?? '"all"');
-			if (v === 'all' || Number.isInteger(v)) view = v;
-		} catch {
-			/* ignore */
-		}
-		const mq = window.matchMedia('(prefers-color-scheme: dark)');
-		dark.on = mq.matches;
-		mq.addEventListener('change', (e) => (dark.on = e.matches));
-		load(isMonth(m) ? m : thisMonth());
+		load(isMonth(m) ? m : ui.month);
 	});
-	function setView(v: number | 'all') {
-		view = v;
-		try {
-			localStorage.setItem('finances-view', JSON.stringify(v));
-		} catch {
-			/* ignore */
-		}
-	}
 	async function start() {
 		try {
 			data = await api('/api/month', { month });
@@ -200,11 +177,7 @@
 		<h1>{t('balance.title')}</h1>
 		<p class="remind">{t('balance.remind')}</p>
 	</div>
-	<div class="monthnav">
-		<button aria-label={t('month.prev')} onclick={() => load(addMonths(month, -1))}><ChevronLeft size={20} class="flip" /></button>
-		<button class="mname" title={t('month.today')} onclick={() => load(thisMonth())}>{monthName(month)}</button>
-		<button aria-label={t('month.next')} onclick={() => load(addMonths(month, 1))}><ChevronRight size={20} class="flip" /></button>
-	</div>
+	<MonthNav {month} onGo={load} />
 </div>
 
 {#if problem}<p class="error" role="alert">{problem}</p>{/if}
@@ -230,12 +203,7 @@
 		<button class="primary" disabled={busy || setup.some((s) => !s.name.trim())} onclick={begin}>{t('setup.go')}</button>
 	</section>
 {:else if data}
-	<div class="views" role="radiogroup" aria-label={t('balance.title')}>
-		{#each data.people as p (p.id)}
-			<button role="radio" aria-checked={view === p.id} class:on={view === p.id} style:--c={tint(p)} onclick={() => setView(p.id)}><span class="dot"></span>{p.name}</button>
-		{/each}
-		<button role="radio" aria-checked={view === 'all'} class:on={view === 'all'} onclick={() => setView('all')}>{t('view.all')}</button>
-	</div>
+	<ViewSwitch people={data.people} />
 
 	{#if !data.lines.length}
 		<section class="card empty">
@@ -300,59 +268,6 @@
 		font-size: 13px;
 		font-style: italic;
 		color: var(--muted);
-	}
-	.monthnav {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		padding: 2px;
-		border-radius: var(--r);
-		background: var(--surface);
-	}
-	.monthnav button {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-width: 40px;
-		min-height: 40px;
-		border: none;
-		border-radius: 10px;
-		background: none;
-		cursor: pointer;
-	}
-	.mname {
-		min-width: 9.5em !important;
-		font-weight: 700;
-	}
-	:global([dir='rtl'] .flip) {
-		transform: scaleX(-1);
-	}
-	.views {
-		display: flex;
-		gap: 2px;
-		padding: 2px;
-		margin-bottom: 12px;
-		border-radius: var(--r);
-		background: var(--surface-2);
-	}
-	.views button {
-		flex: 1;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 8px;
-		min-height: 40px;
-		border: none;
-		border-radius: 10px;
-		background: none;
-		color: var(--muted);
-		cursor: pointer;
-	}
-	.views button.on {
-		background: var(--surface);
-		color: var(--text);
-		font-weight: 700;
-		box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 	}
 	.dot {
 		flex: none;

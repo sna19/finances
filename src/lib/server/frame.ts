@@ -1,0 +1,157 @@
+import type Database from 'better-sqlite3';
+import { personBalance } from '../balance.js';
+import { STARTER, type Category, type Cell } from '../frame.js';
+import { evalAmount, isMonth } from '../money.js';
+import { InputError, listPeople, monthLines } from './budget.js';
+
+/** Stage 2 on the server: each person's categories and their plan and fact by month. */
+
+const CAT = `select id, person_id as personId, parent_id as parentId, is_group as isGroup, name, sort_order as sortOrder, archived_at as archivedAt from categories`;
+type Raw = Omit<Category, 'isGroup' | 'archived'> & { isGroup: number; archivedAt: string | null };
+const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGroup, archived: archivedAt !== null });
+
+export const listCategories = (db: Database.Database) => (db.prepare(`${CAT} order by sort_order, id`).all() as Raw[]).map(cat);
+export const monthCells = (db: Database.Database, month: string) =>
+	db.prepare(`select category_id as categoryId, plan_expr as planExpr, plan, fact_expr as factExpr, fact from category_months where month = ?`).all(month) as Cell[];
+
+/**
+ * The month's frame as the screen needs it: categories, the month's numbers, and from the month's balance — each
+ * person's income and what leaves their accounts, to hold the frame against.
+ */
+export function getFrame(db: Database.Database, month: string) {
+	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
+	const people = listPeople(db);
+	const lines = monthLines(db, month);
+	const money = people.map((p) => {
+		const b = personBalance(p.id, lines);
+		// passed to the other person is theirs to spend and to sort, not a charge of this one's categories
+		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed };
+	});
+	const source = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source };
+}
+
+function category(db: Database.Database, id: unknown): Category {
+	const r = Number.isInteger(id) ? (db.prepare(`${CAT} where id = ?`).get(id) as Raw | undefined) : undefined;
+	if (!r) throw new InputError('Категория не найдена');
+	return cat(r);
+}
+function person(db: Database.Database, v: unknown): number {
+	if (!Number.isInteger(v) || !db.prepare('select 1 from people where id = ?').get(v)) throw new InputError('Нет такого человека');
+	return v as number;
+}
+const nameOf = (v: unknown) => {
+	const s = String(v ?? '').trim();
+	if (!s || s.length > 80) throw new InputError('Название — до 80 знаков');
+	return s;
+};
+
+/** A typed plan or fact of a category in a month; an emptied one is removed, a row with neither goes */
+export function setCell(db: Database.Database, b: Record<string, unknown>): Cell | null {
+	if (!isMonth(b.month)) throw new InputError('month must be YYYY-MM');
+	const c = category(db, b.categoryId);
+	if (c.isGroup) throw new InputError('Сумма ставится у категории, не у группы');
+	const cur = db.prepare('select plan_expr as planExpr, plan, fact_expr as factExpr, fact from category_months where category_id = ? and month = ?').get(c.id, b.month) as Omit<Cell, 'categoryId'> | undefined;
+	const next = { planExpr: cur?.planExpr ?? null, plan: cur?.plan ?? null, factExpr: cur?.factExpr ?? null, fact: cur?.fact ?? null };
+	for (const k of ['plan', 'fact'] as const) {
+		const typed = b[`${k}Expr`];
+		if (typed === undefined) continue;
+		const text = typed === null ? '' : String(typed).trim().slice(0, 2000);
+		const value = evalAmount(text);
+		if (text && value === null) throw new InputError('Сумма — число или сумма чисел: 120+35.5');
+		next[`${k}Expr`] = text || null;
+		next[k] = value;
+	}
+	if (next.plan === null && next.fact === null) {
+		db.prepare('delete from category_months where category_id = ? and month = ?').run(c.id, b.month);
+		return null;
+	}
+	db.prepare(
+		`insert into category_months (category_id, month, plan_expr, plan, fact_expr, fact) values (@id, @month, @planExpr, @plan, @factExpr, @fact)
+		 on conflict (category_id, month) do update set plan_expr = @planExpr, plan = @plan, fact_expr = @factExpr, fact = @fact, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+	).run({ id: c.id, month: b.month, ...next });
+	return { categoryId: c.id, ...next };
+}
+
+/** The frame of the latest earlier month into this one: plans only, and only where this month has none yet */
+export function copyPlan(db: Database.Database, month: string, personId?: number): number {
+	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
+	const src = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
+	if (!src) return 0;
+	const rows = db
+		.prepare(
+			`select m.category_id as id, m.plan_expr as planExpr, m.plan from category_months m join categories c on c.id = m.category_id
+			  where m.month = ? and m.plan is not null and c.archived_at is null ${personId ? 'and c.person_id = ?' : ''}`
+		)
+		.all(...(personId ? [src, personId] : [src])) as { id: number; planExpr: string | null; plan: number }[];
+	const put = db.prepare(
+		`insert into category_months (category_id, month, plan_expr, plan) values (?, ?, ?, ?)
+		 on conflict (category_id, month) do update set plan_expr = excluded.plan_expr, plan = excluded.plan where category_months.plan is null`
+	);
+	let n = 0;
+	db.transaction(() => {
+		for (const r of rows) n += put.run(r.id, month, r.planExpr, r.plan).changes;
+	})();
+	return n;
+}
+
+const nextOrder = (db: Database.Database) => (db.prepare('select coalesce(max(sort_order), 0) as n from categories').get() as { n: number }).n + 1;
+
+/** A new category or group, or a change of one: its name, its group, its place among its neighbours, the archive */
+export function saveCategory(db: Database.Database, b: Record<string, unknown>): number {
+	if (b.id === undefined) {
+		const pid = person(db, b.personId);
+		const isGroup = b.isGroup === true;
+		let parentId: number | null = null;
+		if (b.parentId !== null && b.parentId !== undefined) {
+			const g = category(db, b.parentId);
+			if (!g.isGroup || g.personId !== pid || isGroup) throw new InputError('Категория кладётся в группу того же человека');
+			parentId = g.id;
+		}
+		return Number(db.prepare('insert into categories (person_id, parent_id, is_group, name, sort_order) values (?, ?, ?, ?, ?)').run(pid, parentId, isGroup ? 1 : 0, nameOf(b.name), nextOrder(db)).lastInsertRowid);
+	}
+	const c = category(db, b.id);
+	if (b.name !== undefined) db.prepare('update categories set name = ? where id = ?').run(nameOf(b.name), c.id);
+	if (b.parentId !== undefined && !c.isGroup) {
+		let parentId: number | null = null;
+		if (b.parentId !== null) {
+			const g = category(db, b.parentId);
+			if (!g.isGroup || g.personId !== c.personId) throw new InputError('Категория кладётся в группу того же человека');
+			parentId = g.id;
+		}
+		db.prepare('update categories set parent_id = ?, sort_order = ? where id = ?').run(parentId, nextOrder(db), c.id);
+	}
+	if (b.move === 'up' || b.move === 'down') {
+		// among its neighbours: the categories of its group, or the top level of the person
+		const sibs = listCategories(db).filter((x) => x.personId === c.personId && x.parentId === c.parentId && !x.archived);
+		const i = sibs.findIndex((x) => x.id === c.id);
+		const j = b.move === 'up' ? i - 1 : i + 1;
+		if (i >= 0 && j >= 0 && j < sibs.length) {
+			[sibs[i], sibs[j]] = [sibs[j], sibs[i]];
+			const orders = sibs.map((x) => x.sortOrder).sort((x, y) => x - y);
+			const set = db.prepare('update categories set sort_order = ? where id = ?');
+			db.transaction(() => sibs.forEach((x, k) => set.run(orders[k] === orders[k - 1] ? orders[k] + k : orders[k], x.id)))();
+		}
+	}
+	if (b.archived !== undefined) {
+		const at = b.archived ? new Date().toISOString() : null;
+		// a group goes to the archive with what stands in it; numbers already entered stay in their months
+		db.prepare('update categories set archived_at = ? where id = ? or parent_id = ?').run(at, c.id, c.isGroup ? c.id : -1);
+	}
+	return c.id;
+}
+
+/** The usual tree for a person who has no categories yet, in the language of the screen */
+export function seedCategories(db: Database.Database, personId: unknown, lang: unknown): number {
+	const pid = person(db, personId);
+	if (db.prepare('select 1 from categories where person_id = ?').get(pid)) throw new InputError('Категории уже есть');
+	const k = lang === 'he' ? 1 : 0;
+	let n = 0;
+	db.transaction(() => {
+		for (const g of STARTER) {
+			const gid = saveCategory(db, { personId: pid, isGroup: true, name: g.name[k] });
+			for (const it of g.items) saveCategory(db, { personId: pid, parentId: gid, name: it[k] }), n++;
+		}
+	})();
+	return n;
+}

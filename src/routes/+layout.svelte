@@ -2,11 +2,13 @@
 	import { page } from '$app/state';
 	import Scale from '@lucide/svelte/icons/scale';
 	import Settings from '@lucide/svelte/icons/settings';
+	import LayoutList from '@lucide/svelte/icons/layout-list';
 	import { i18n, t } from '#lib/i18n.svelte.js';
 
 	let { children } = $props();
 	const tabs = $derived([
 		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
+		{ href: '/categories', label: t('nav.frame'), icon: LayoutList, on: page.url.pathname.startsWith('/categories') },
 		{ href: '/settings', label: t('nav.settings'), icon: Settings, on: page.url.pathname.startsWith('/settings') }
 	]);
 </script>
@@ -16,7 +18,7 @@
 		<a class="brand" href="/">{t('app.name')}</a>
 		<nav aria-label={t('app.name')}>
 			{#each tabs as tab (tab.href)}
-				<a href={tab.href} class:on={tab.on} aria-current={tab.on ? 'page' : undefined}><tab.icon size={18} /><span>{tab.label}</span></a>
+				<a href={tab.href} class:on={tab.on} aria-label={tab.label} title={tab.label} aria-current={tab.on ? 'page' : undefined}><tab.icon size={18} /><span>{tab.label}</span></a>
 			{/each}
 		</nav>
 		<div class="lang" role="radiogroup" aria-label={t('settings.lang')}>

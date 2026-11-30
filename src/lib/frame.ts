@@ -1,0 +1,111 @@
+/**
+ * The month's frame (stage 2), apart from the database: a person's categories as groups with a plan, a fact and
+ * what is left, a running total of the fact as in the spreadsheet, and the frame's balance against the income.
+ */
+export interface Category {
+	id: number;
+	personId: number;
+	parentId: number | null;
+	isGroup: boolean;
+	name: string;
+	sortOrder: number;
+	archived: boolean;
+}
+export interface Cell {
+	categoryId: number;
+	planExpr: string | null;
+	plan: number | null;
+	factExpr: string | null;
+	fact: number | null;
+}
+export interface FrameRow {
+	cat: Category;
+	cell: Cell | null;
+	plan: number;
+	fact: number;
+	/** the plan not spent yet; negative — over the frame */
+	left: number;
+	runningFact: number;
+}
+export interface FrameGroup {
+	/** null — the categories that stand outside the groups */
+	group: Category | null;
+	rows: FrameRow[];
+	plan: number;
+	fact: number;
+}
+export interface PersonFrame {
+	personId: number;
+	groups: FrameGroup[];
+	plan: number;
+	fact: number;
+}
+
+const order = (a: Category, b: Category) => a.sortOrder - b.sortOrder || a.id - b.id;
+
+/** An archived category shows only in a month where it still carries a number */
+export function personFrame(personId: number, cats: Category[], cells: Cell[]): PersonFrame {
+	const cell = new Map(cells.map((c) => [c.categoryId, c]));
+	const mine = cats.filter((c) => c.personId === personId);
+	const live = (c: Category) => !c.archived || !!(cell.get(c.id)?.plan || cell.get(c.id)?.fact);
+	let running = 0;
+	const rowsOf = (list: Category[]): FrameRow[] =>
+		list
+			.filter(live)
+			.sort(order)
+			.map((cat) => {
+				const c = cell.get(cat.id) ?? null;
+				const plan = c?.plan ?? 0;
+				const fact = c?.fact ?? 0;
+				running += fact;
+				return { cat, cell: c, plan, fact, left: plan - fact, runningFact: running };
+			});
+	const groups: FrameGroup[] = [];
+	const make = (group: Category | null, list: Category[]) => {
+		const rows = rowsOf(list);
+		if (!group && !rows.length) return;
+		if (group?.archived && !rows.length) return;
+		groups.push({ group, rows, plan: rows.reduce((s, r) => s + r.plan, 0), fact: rows.reduce((s, r) => s + r.fact, 0) });
+	};
+	// top level in one order: a group with its categories, or a category that stands alone
+	const top = mine.filter((c) => c.parentId === null).sort(order);
+	const loose: Category[] = [];
+	for (const c of top) {
+		if (c.isGroup) {
+			make(null, loose.splice(0));
+			make(c, mine.filter((x) => x.parentId === c.id));
+		} else loose.push(c);
+	}
+	make(null, loose);
+	return { personId, groups, plan: groups.reduce((s, g) => s + g.plan, 0), fact: groups.reduce((s, g) => s + g.fact, 0) };
+}
+
+export interface FrameBalance {
+	income: number;
+	plan: number;
+	/** income not given to any category yet; negative — the frame is wider than the income */
+	free: number;
+	fact: number;
+	/** the plan not spent yet */
+	left: number;
+	/** what the month's balance says leaves the accounts (cards, standing orders, bank, other), without transfers */
+	charged: number;
+	/** of the charged, not yet put into categories; negative — more in categories than was charged */
+	unsorted: number;
+}
+
+export function frameBalance(f: { plan: number; fact: number }, income: number, charged: number): FrameBalance {
+	return { income, plan: f.plan, free: income - f.plan, fact: f.fact, left: f.plan - f.fact, charged, unsorted: charged - f.fact };
+}
+
+/** A usual tree to start from, [Russian, Hebrew]: the groups of a family's month */
+export const STARTER: { name: [string, string]; items: [string, string][] }[] = [
+	{ name: ['Дом', 'משק בית'], items: [['Коммунальные платежи', 'חשבונות בית'], ['Связь и интернет', 'תקשורת ואינטרנט'], ['Страховки и больничная касса', 'ביטוחים וקופת חולים'], ['Подписки', 'מנויים'], ['Комиссии', 'עמלות'], ['Наличные', 'מזומן']] },
+	{ name: ['Машина', 'רכב'], items: [['Топливо', 'דלק'], ['Парковка', 'חניה'], ['Платные дороги', 'כבישי אגרה'], ['Страховка', 'ביטוח רכב'], ['Ремонт и обслуживание', 'טיפולים ותיקונים'], ['Общественный транспорт', 'תחבורה ציבורית']] },
+	{ name: ['Дети', 'ילדים'], items: [['Школа и сад', 'בית ספר וגן'], ['Кружки', 'חוגים'], ['Покупки детям', 'קניות לילדים'], ['Карманные деньги', 'דמי כיס']] },
+	{ name: ['Рестораны', 'מסעדות'], items: [['Рестораны', 'מסעדות'], ['Кафе', 'בתי קפה']] },
+	{ name: ['Досуг', 'בילוי'], items: [['Театр и кино', 'תיאטרון וקולנוע'], ['Поездки', 'טיולים'], ['Развлечения', 'פעילויות']] },
+	{ name: ['Еда', 'אוכל'], items: [['Супермаркет', 'סופרמרקט'], ['Магазин у дома', 'מכולת'], ['Еда на работе', 'אוכל בעבודה'], ['Готовая еда', 'אוכל מוכן']] },
+	{ name: ['Покупки', 'קניות'], items: [['Одежда', 'ביגוד'], ['Дом и сад', 'בית וגינה'], ['Онлайн', 'קניות באינטרנט'], ['Книги', 'ספרים'], ['Подарки', 'מתנות'], ['Красота и уход', 'טיפוח'], ['Аптека', 'בית מרקחת']] },
+	{ name: ['Накопления', 'חיסכון'], items: [['Накопления', 'חיסכון']] }
+];
