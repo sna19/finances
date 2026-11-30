@@ -1,0 +1,16 @@
+.env
+*.db
+*.sqlite
+data/
+node_modules/
+__pycache__/
+.DS_Store
+.env.*
+!.env.example
+*.db-wal
+*.db-shm
+/.svelte-kit
+/build
+vite.config.ts.timestamp-*
+*.xlsx
+*.pdf

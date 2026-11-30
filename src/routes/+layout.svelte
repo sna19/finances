@@ -1,0 +1,151 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import Scale from '@lucide/svelte/icons/scale';
+	import Settings from '@lucide/svelte/icons/settings';
+	import { i18n, t } from '#lib/i18n.svelte.js';
+
+	let { children } = $props();
+	const tabs = $derived([
+		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
+		{ href: '/settings', label: t('nav.settings'), icon: Settings, on: page.url.pathname.startsWith('/settings') }
+	]);
+</script>
+
+<div class="app">
+	<header class="top">
+		<a class="brand" href="/">{t('app.name')}</a>
+		<nav aria-label={t('app.name')}>
+			{#each tabs as tab (tab.href)}
+				<a href={tab.href} class:on={tab.on} aria-current={tab.on ? 'page' : undefined}><tab.icon size={18} /><span>{tab.label}</span></a>
+			{/each}
+		</nav>
+		<div class="lang" role="radiogroup" aria-label={t('settings.lang')}>
+			<button role="radio" aria-checked={i18n.lang === 'ru'} class:on={i18n.lang === 'ru'} onclick={() => i18n.set('ru')}>RU</button>
+			<button role="radio" aria-checked={i18n.lang === 'he'} class:on={i18n.lang === 'he'} onclick={() => i18n.set('he')}>עב</button>
+		</div>
+	</header>
+	<main>{@render children()}</main>
+</div>
+
+<style>
+	:global(:root) {
+		--bg: #f5f6f8;
+		--surface: #ffffff;
+		--surface-2: #eef0f3;
+		--text: #16181d;
+		--muted: #646b78;
+		--line: #d9dce2;
+		--accent: #16181d;
+		--accent-text: #ffffff;
+		--up: #15803d;
+		--down: #c2331f;
+		--r: 12px;
+		color-scheme: light;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root) {
+			--bg: #121316;
+			--surface: #1c1e23;
+			--surface-2: #262930;
+			--text: #f1f2f5;
+			--muted: #9aa1ad;
+			--line: #353944;
+			--accent: #f1f2f5;
+			--accent-text: #121316;
+			--up: #4cc77a;
+			--down: #ff7a66;
+			color-scheme: dark;
+		}
+	}
+	:global(html, body) {
+		margin: 0;
+		background: var(--bg);
+		color: var(--text);
+		font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Arial Hebrew', Arial, sans-serif;
+		font-size: 16px;
+		-webkit-text-size-adjust: 100%;
+	}
+	:global(button, input, select, textarea) {
+		font: inherit;
+		color: inherit;
+	}
+	/* amounts read left to right in both languages */
+	:global(.num) {
+		direction: ltr;
+		unicode-bidi: isolate;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	:global(.up) {
+		color: var(--up);
+	}
+	:global(.down) {
+		color: var(--down);
+	}
+	.app {
+		max-width: 1180px;
+		margin: 0 auto;
+		padding: env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 24px);
+	}
+	.top {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 52px;
+	}
+	.brand {
+		font-weight: 800;
+		font-size: 18px;
+		color: var(--text);
+		text-decoration: none;
+	}
+	nav {
+		display: flex;
+		gap: 4px;
+		flex: 1;
+		min-width: 0;
+	}
+	nav a {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 36px;
+		padding: 0 10px;
+		border-radius: 10px;
+		color: var(--muted);
+		text-decoration: none;
+		font-size: 14px;
+	}
+	nav a.on {
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 600;
+	}
+	.lang {
+		display: flex;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 10px;
+		background: var(--surface-2);
+	}
+	.lang button {
+		min-width: 38px;
+		min-height: 32px;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.lang button.on {
+		background: var(--surface);
+		color: var(--text);
+	}
+	@media (max-width: 520px) {
+		nav a span {
+			display: none;
+		}
+	}
+</style>
