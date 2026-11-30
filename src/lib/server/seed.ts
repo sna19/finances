@@ -12,8 +12,8 @@ import { readXlsx, type XSheet } from './xlsx.js';
  */
 export interface SeedConf {
 	file: string;
-	/** the sheets to carry over, by name */
-	sheets: string[];
+	/** the sheets to carry over, by name; «*» — every month's sheet */
+	sheets: string[] | '*';
 	/** parts of the name of the person the sheets' main block belongs to; without a match — the first person */
 	mainNameHints?: string[];
 	withFuture?: boolean;
@@ -24,8 +24,10 @@ export const seedDir = resolve(process.env.SEED_DIR ?? 'seed');
 
 export function applySeed(db: Database.Database, sheets: XSheet[], conf: SeedConf): ImportStats {
 	const parsed = parseWorkbook(sheets);
-	const want = new Set(conf.sheets);
-	parsed.months = parsed.months.filter((m) => want.has(m.sheet));
+	if (conf.sheets !== '*') {
+		const want = new Set(conf.sheets);
+		parsed.months = parsed.months.filter((m) => want.has(m.sheet));
+	}
 	if (!conf.withFuture) parsed.future = [];
 	if (!conf.withTrips) parsed.trips = [];
 	dropCopies(parsed.months);
@@ -44,7 +46,7 @@ export function runSeed(db: Database.Database, dir = seedDir): ImportStats | nul
 		const conf = JSON.parse(readFileSync(confFile, 'utf8')) as SeedConf;
 		const stats = applySeed(db, readXlsx(new Uint8Array(readFileSync(join(dir, conf.file)))), conf);
 		// counts only: the log is not a place for the family's numbers
-		console.log(`seed: sheets ${conf.sheets.length} → months ${stats.months}, categories ${stats.categories}, cells ${stats.cells}, lines ${stats.lines}, goals ${stats.goals}, trips ${stats.trips}, kept ${stats.kept}`);
+		console.log(`seed: sheets ${conf.sheets === '*' ? 'all' : conf.sheets.length} → months ${stats.months}, categories ${stats.categories}, cells ${stats.cells}, lines ${stats.lines}, goals ${stats.goals}, trips ${stats.trips}, kept ${stats.kept}, copies ${stats.copies}`);
 		return stats;
 	} catch (e) {
 		console.error(`seed: failed — ${(e as Error).message}`);

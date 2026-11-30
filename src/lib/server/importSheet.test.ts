@@ -99,7 +99,7 @@ describe('reading the spreadsheet', () => {
 
 		const { sqlite: db } = openDb(':memory:');
 		const [a, b] = listPeople(db);
-		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, goals: 0, trips: 0, kept: 0 });
+		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, goals: 0, trips: 0, kept: 0, copies: 0 });
 		// a second time nothing doubles: every person's month already has its numbers
 		expect(applyImport(db, p, a.id, b.id)).toMatchObject({ months: 0, cells: 0, lines: 0 });
 		const cats = listCategories(db);
@@ -182,6 +182,21 @@ describe('reading the spreadsheet', () => {
 		// without a hint that fits — the first person; the future expenses only when asked for
 		expect(applySeed(db, sheets, { file: 'x.xlsx', sheets: ['09-2026'], mainNameHints: ['никто'], withFuture: true })).toMatchObject({ months: 1, goals: 1 });
 		expect(monthLines(db, '2026-09').every((l) => l.personId === a.id)).toBe(true);
+	});
+
+	it('a month taken alone first, then all of them: the older sheet with the same facts is a copy and brings no facts', () => {
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		// July and October carry the same purchases to the agora; October is taken first, alone
+		const sheets = [newMonth('10-2026', '100+50'), newMonth('07-2026', '100+50'), newMonth('06-2026', '70')];
+		expect(applySeed(db, sheets, { file: 'x', sheets: ['10-2026'] })).toMatchObject({ months: 1, cells: 3, copies: 0 });
+		// now everything: among the sheets July is the earliest of the two, but October already holds these facts
+		expect(applySeed(db, sheets, { file: 'x', sheets: '*' })).toMatchObject({ months: 2, copies: 1, kept: 1 });
+		const fact = (m: string) => monthCells(db, m).reduce((s, c) => s + (c.fact ?? 0), 0);
+		expect([fact('2026-10'), fact('2026-07'), fact('2026-06')]).toEqual([240050, 0, 232050]);
+		// July keeps its plan
+		expect(monthCells(db, '2026-07').reduce((s, c) => s + (c.plan ?? 0), 0)).toBe(280000);
+		void [a, b];
 	});
 });
 

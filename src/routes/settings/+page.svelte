@@ -54,7 +54,7 @@
 		skipped: { sheet: string; reason: string }[];
 		future: number;
 		trips: number;
-		stats?: { months: number; categories: number; cells: number; lines: number; goals: number; trips: number; kept: number };
+		stats?: { months: number; categories: number; cells: number; lines: number; goals: number; trips: number; kept: number; copies: number };
 	}
 	let file = $state<File | null>(null);
 	let preview = $state<Preview | null>(null);

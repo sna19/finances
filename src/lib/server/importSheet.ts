@@ -336,7 +336,15 @@ export function parseWorkbook(sheets: XSheet[]): Parsed {
  * oldest: facts or balance lines that repeat the month before to the agora are a copy, not a month — they are
  * dropped (the plan stays) and the month says so.
  */
-export const sigCats = (p: ParsedPart) => (p.cats.some((c) => c.fact) ? p.cats.filter((c) => c.fact).map((c) => `${c.name}=${c.fact}`).join('|') : '');
+/** the facts of a month as one text, whatever their order: two months with the same text carry the same numbers */
+export const sigCats = (p: ParsedPart) =>
+	p.cats.some((c) => c.fact)
+		? p.cats
+				.filter((c) => c.fact)
+				.map((c) => `${c.name}=${c.fact}`)
+				.sort()
+				.join('|')
+		: '';
 export const sigLines = (p: ParsedPart) => (p.lines.length >= 3 ? p.lines.map((l) => `${l.label}=${l.amount}`).join('|') : '');
 
 /**
@@ -389,6 +397,8 @@ export interface ImportStats {
 	trips: number;
 	/** a person's month that already had numbers here was left as it is */
 	kept: number;
+	/** a person's month whose facts already stand in another month of the app: a copy, its facts were not taken */
+	copies: number;
 }
 
 /**
@@ -399,7 +409,7 @@ export interface ImportStats {
 export function applyImport(db: Database.Database, parsed: Parsed, mainId: number, secondId: number): ImportStats {
 	for (const id of [mainId, secondId]) if (!db.prepare('select 1 from people where id = ?').get(id)) throw new InputError('Нет такого человека');
 	if (mainId === secondId) throw new InputError('Нужны два разных человека');
-	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, goals: 0, trips: 0, kept: 0 };
+	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, goals: 0, trips: 0, kept: 0, copies: 0 };
 	const findCat = db.prepare('select id from categories where person_id = ? and name = ? and is_group = ? and parent_id is ?');
 	const addCat = db.prepare('insert into categories (person_id, parent_id, is_group, name, sort_order) values (?, ?, ?, ?, (select coalesce(max(sort_order), 0) + 1 from categories))');
 	const made = new Set<number>();
@@ -419,8 +429,26 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 	const findAcc = db.prepare(`select id from accounts where person_id = ? and name = ? and kind = 'card'`);
 	const addAcc = db.prepare(`insert into accounts (person_id, kind, name, sort_order) values (?, 'card', ?, (select coalesce(max(sort_order), 0) + 1 from accounts))`);
 	const carded = new Set<number>();
+	/**
+	 * The facts each month of a person already carries in the app, as `sigCats` writes them. A sheet whose facts
+	 * are to the agora those of another month already here is a copy of that month (the owner copies a sheet to
+	 * start the next one): its plan is taken, its facts are not — or the same purchases would be counted twice.
+	 */
+	const known = new Map<number, Map<string, string>>();
+	const knownOf = (pid: number) => {
+		let m = known.get(pid);
+		if (m) return m;
+		m = new Map();
+		const rows = db
+			.prepare(`select m.month, c.name, m.fact from category_months m join categories c on c.id = m.category_id where c.person_id = ? and m.fact is not null and m.fact <> 0`)
+			.all(pid) as { month: string; name: string; fact: number }[];
+		const by = new Map<string, string[]>();
+		for (const r of rows) by.set(r.month, [...(by.get(r.month) ?? []), `${r.name}=${r.fact}`]);
+		for (const [month, list] of by) m.set(list.sort().join('|'), month);
+		known.set(pid, m);
+		return m;
+	};
 	db.transaction(() => {
-		const latest = new Map<number, Set<number>>();
 		// newest first: the tree takes the order of the latest month
 		for (const mo of parsed.months) {
 			let any = false;
@@ -429,17 +457,20 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 				if (part.cats.length) {
 					if (hasCells.get(mo.month, pid)) stats.kept++;
 					else {
-						const ids = new Set<number>();
-						for (const c of part.cats) {
+						const sig = sigCats(part);
+						const twin = sig ? knownOf(pid).get(sig) : undefined;
+						let cats = part.cats;
+						if (twin && twin !== mo.month) {
+							cats = cats.filter((c) => c.plan !== null).map((c) => ({ ...c, fact: null, factExpr: null }));
+							stats.copies++;
+						} else if (sig) knownOf(pid).set(sig, mo.month);
+						for (const c of cats) {
 							const parent = c.group ? idOf(pid, c.group, true, null) : null;
 							const id = idOf(pid, c.name, false, parent);
-							ids.add(id);
-							if (parent) ids.add(parent);
 							putCell.run(id, mo.month, c.planExpr, c.plan, c.factExpr, c.fact);
 							stats.cells++;
 						}
-						if (!latest.has(pid)) latest.set(pid, ids);
-						any = true;
+						any = any || cats.length > 0;
 					}
 				}
 				if (part.lines.length) {
@@ -481,10 +512,26 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 			}
 			stats.trips = parsed.trips.length;
 		}
+		// the tree follows the person's latest month in the app — carried over now or there before; what was
+		// made now and that month does not have goes to the archive (it stays in its months and in the report)
 		const archive = db.prepare(`update categories set archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`);
+		const inLatest = new Map<number, Set<number>>();
+		const latestOf = (pid: number) => {
+			let ids = inLatest.get(pid);
+			if (ids) return ids;
+			const rows = db
+				.prepare(
+					`select c.id, c.parent_id as parent from category_months m join categories c on c.id = m.category_id
+					  where c.person_id = ? and m.month = (select max(m2.month) from category_months m2 join categories c2 on c2.id = m2.category_id where c2.person_id = ?)`
+				)
+				.all(pid, pid) as { id: number; parent: number | null }[];
+			ids = new Set(rows.flatMap((r) => (r.parent ? [r.id, r.parent] : [r.id])));
+			inLatest.set(pid, ids);
+			return ids;
+		};
 		for (const id of made) {
 			const pid = (db.prepare('select person_id as p from categories where id = ?').get(id) as { p: number }).p;
-			if (!latest.get(pid)?.has(id)) archive.run(id);
+			if (!latestOf(pid).has(id)) archive.run(id);
 		}
 	})();
 	return stats;
