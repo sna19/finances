@@ -5,3 +5,5 @@ data
 .git
 *.db
 *.xlsx
+# the one-off seed is the only spreadsheet that may enter an image
+!seed/*.xlsx

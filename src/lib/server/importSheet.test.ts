@@ -1,7 +1,8 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { openDb } from './db.js';
-import { listPeople, monthLines } from './budget.js';
+import { listPeople, monthLines, savePerson } from './budget.js';
+import { applySeed } from './seed.js';
 import { listCategories, monthCells } from './frame.js';
 import { listGoals } from './goals.js';
 import { listTrips } from './trips.js';
@@ -165,6 +166,22 @@ describe('reading the spreadsheet', () => {
 		expect(applyImport(db, p, a.id, b.id).trips).toBe(0);
 		const list = listTrips(db);
 		expect(list.trips.map((t) => [t.name, t.month, t.rate, t.fact, t.paid[a.id], t.paid[b.id]])).toEqual([['Италия', '2026-08', 3.5, 1200050, 1140050, 60000], ['Лондон', '2023-04', 3.5, 1200000, 1200000, 0], ['Без статей', '2019-04', 3.5, 153100, 153100, 0]]);
+	});
+
+	it('a seed carries over the sheets named, to the person its hints name, and twice changes nothing', () => {
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		savePerson(db, a.id, { name: 'Вторая' });
+		savePerson(db, b.id, { name: 'Первый Главный' });
+		const sheets = [newMonth('10-2026', '1+2'), newMonth('09-2026', '5+5'), sheet('עתידי', { A7: 'פברואר', B8: 'Страховка', C8: 100 })];
+		const conf = { file: 'x.xlsx', sheets: ['10-2026'], mainNameHints: ['главн'] };
+		expect(applySeed(db, sheets, conf)).toMatchObject({ months: 1, lines: 4, goals: 0, trips: 0, kept: 0 });
+		expect(monthLines(db, '2026-10').every((l) => l.personId === b.id)).toBe(true);
+		expect(monthLines(db, '2026-09')).toEqual([]);
+		expect(applySeed(db, sheets, conf)).toMatchObject({ months: 0, lines: 0, kept: 2 });
+		// without a hint that fits — the first person; the future expenses only when asked for
+		expect(applySeed(db, sheets, { file: 'x.xlsx', sheets: ['09-2026'], mainNameHints: ['никто'], withFuture: true })).toMatchObject({ months: 1, goals: 1 });
+		expect(monthLines(db, '2026-09').every((l) => l.personId === a.id)).toBe(true);
 	});
 });
 
