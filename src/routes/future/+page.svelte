@@ -4,6 +4,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import Repeat from '@lucide/svelte/icons/repeat';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
+	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { ahead, goalsTotal, planOf, type Goal, type GoalPlan, type GoalsTotal } from '#lib/goals.js';
 	import { fmt, thisMonth } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
@@ -98,18 +99,21 @@
 	{@const later = list.map((g) => planOf(g, now)).filter((x) => x.monthsLeft >= 12)}
 	<section class="person" style:--c={tint(p)} aria-label={p.name}>
 		<header>
-			<h2><span class="dot"></span>{p.name}</h2>
+			<h2><span class="dot"></span>{p.name} <HelpIcon topic="future.monthly" /></h2>
 			<button class="pill" onclick={() => edit(null, p.id)}><Plus size={16} /> {t('future.add')}</button>
 		</header>
 		{#if !list.length}
 			<p class="note">{t('future.empty')}</p>
 		{:else}
 			{@render totals(tot)}
-			{#if tot.savedThisMonth}
-				<p class="ok"><Check size={16} /> {t('future.contributed')}</p>
-			{:else if tot.now}
-				<button class="primary" onclick={() => act({ action: 'contribute', now, personId: p.id })}>{t('future.contribute')} {monthName(now)} · <span class="num">{fmt(tot.now, i18n.locale)}</span></button>
-			{/if}
+			<div class="crow">
+				{#if tot.savedThisMonth}
+					<p class="ok"><Check size={16} /> {t('future.contributed')}</p>
+				{:else if tot.now}
+					<button class="primary" onclick={() => act({ action: 'contribute', now, personId: p.id })}>{t('future.contribute')} {monthName(now)} · <span class="num">{fmt(tot.now, i18n.locale)}</span></button>
+				{/if}
+				<HelpIcon topic="future.contribute" />
+			</div>
 			{#each year as m (m.month)}
 				<div class="month" class:blank={!m.items.length}>
 					<h3><span>{monthName(m.month)}</span>{#if m.items.length}<span class="num">{fmt(m.total, i18n.locale)}</span>{:else}<span class="muted">—</span>{/if}</h3>
@@ -127,7 +131,7 @@
 {/snippet}
 
 <div class="head">
-	<h1>{t('future.title')}</h1>
+	<h1>{t('future.title')} <HelpIcon topic="future.screen" /></h1>
 	<p class="remind">{t('future.remind')}</p>
 </div>
 
@@ -287,6 +291,15 @@
 	}
 	.primary:disabled {
 		opacity: 0.5;
+	}
+	.crow {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.crow .primary,
+	.crow .ok {
+		flex: 1;
 	}
 	.ok {
 		display: flex;

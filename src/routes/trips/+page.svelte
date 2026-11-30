@@ -7,6 +7,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 	import AmountInput from '#lib/AmountInput.svelte';
+	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { tripSummary, type Article, type Fact, type Trip } from '#lib/trips.js';
 	import { fmt, thisMonth } from '#lib/money.js';
@@ -125,7 +126,7 @@
 
 <div class="head">
 	<div>
-		<h1>{detail ? detail.trip.name : t('trips.title')}</h1>
+		<h1>{detail ? detail.trip.name : t('trips.title')} <HelpIcon topic="trips.screen" /></h1>
 		<p class="remind">{detail ? monthName(detail.trip.month) : t('trips.remind')}</p>
 	</div>
 	{#if detail}
@@ -144,7 +145,7 @@
 			<label>{t('trip.name')}<input value={tr.name} maxlength="120" onchange={(e) => tell({ action: 'trip', id: tr.id, name: e.currentTarget.value })} /></label>
 			<label>{t('trip.month')}<input type="month" value={tr.month} onchange={(e) => tell({ action: 'trip', id: tr.id, month: e.currentTarget.value })} /></label>
 			<label>{t('trip.currency')}<input class="short" value={tr.currency} maxlength="3" onchange={(e) => tell({ action: 'trip', id: tr.id, currency: e.currentTarget.value })} /></label>
-			<label>{t('trip.rate')}<input class="short num" inputmode="decimal" value={tr.rate || ''} placeholder="3.9" onchange={(e) => tell({ action: 'trip', id: tr.id, rate: e.currentTarget.value })} /></label>
+			<label><span>{t('trip.rate')} <HelpIcon topic="trips.currency" size={15} /></span><input class="short num" inputmode="decimal" value={tr.rate || ''} placeholder="3.9" onchange={(e) => tell({ action: 'trip', id: tr.id, rate: e.currentTarget.value })} /></label>
 		</div>
 		<dl class="sum">
 			<div><dt>{t('trip.plan')}</dt><dd class="num">{fmt(sum.plan, i18n.locale)}</dd></div>
@@ -197,6 +198,7 @@
 		</div>
 		<div class="adds">
 			<button class="pill" onclick={addArticle}><Plus size={16} /> {t('trip.addArticle')}</button>
+			<HelpIcon topic="trips.table" />
 			<span class="grow"></span>
 			<button class="link danger" onclick={remove}>{t('trip.delete')}</button>
 		</div>

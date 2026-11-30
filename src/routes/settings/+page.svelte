@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
+	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { colorOf, paletteKeys } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 	import { fmt } from '#lib/money.js';
@@ -127,8 +128,16 @@
 <h1>{t('settings.title')}</h1>
 {#if problem}<p class="error" role="alert">{problem}</p>{/if}
 
+<section class="card langcard">
+	<h2>{t('settings.lang')}</h2>
+	<div class="langs" role="radiogroup" aria-label={t('settings.lang')}>
+		<button role="radio" aria-checked={i18n.lang === 'ru'} class:on={i18n.lang === 'ru'} onclick={() => i18n.set('ru')}>Русский</button>
+		<button role="radio" aria-checked={i18n.lang === 'he'} class:on={i18n.lang === 'he'} onclick={() => i18n.set('he')}>עברית</button>
+	</div>
+</section>
+
 <section class="card">
-	<h2>{t('settings.people')}</h2>
+	<h2>{t('settings.people')} <HelpIcon topic="settings.people" /></h2>
 	{#each people as p (p.id)}
 		<div class="prow" style:--c={tint(p.color)}>
 			<span class="dot"></span>
@@ -143,7 +152,7 @@
 </section>
 
 <section class="card">
-	<h2>{t('settings.accounts')}</h2>
+	<h2>{t('settings.accounts')} <HelpIcon topic="settings.accounts" /></h2>
 	<p class="muted">{t('settings.accounts.hint')}</p>
 	{#each people as p (p.id)}
 		{@const list = accounts.filter((a) => a.personId === p.id && (showArchived || !a.archived))}
@@ -179,7 +188,7 @@
 </section>
 
 <section class="card">
-	<h2>{t('import.title')}</h2>
+	<h2>{t('import.title')} <HelpIcon topic="settings.import" /></h2>
 	<p class="muted">{t('import.lead')} {t('import.rule')}</p>
 	<div class="arow">
 		<label class="filebtn"><input type="file" accept=".xlsx" onchange={pick} />{t('import.choose')}</label>
@@ -349,6 +358,36 @@
 	}
 	.error {
 		color: var(--down);
+	}
+	.langcard {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.langcard h2 {
+		margin: 0;
+	}
+	.langs {
+		display: flex;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 10px;
+		background: var(--surface-2);
+	}
+	.langs button {
+		min-height: 36px;
+		padding: 0 14px;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.langs button.on {
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 700;
 	}
 	.filebtn {
 		display: inline-flex;

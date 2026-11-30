@@ -8,6 +8,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import { isShared, settle, sharedPaid, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
+	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { frameBalance, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame } from '#lib/frame.js';
@@ -165,6 +166,7 @@
 		<p class="note">
 			{t('frame.charged')}: <span class="num">{fmt(b.charged, i18n.locale)}</span>{#if b.unsorted}
 				{' — '}<span class="num">{fmt(Math.abs(b.unsorted), i18n.locale)}</span> {b.unsorted > 0 ? t('frame.unsorted') : t('frame.oversorted')}{/if}
+			<HelpIcon topic="frame.charged" size={15} />
 		</p>
 	{:else if withIncome && !b.income}
 		<p class="note">{t('frame.noIncome')}</p>
@@ -177,7 +179,7 @@
 	{@const mine = (data?.categories ?? []).filter((c) => c.personId === f.personId)}
 	<section class="person" style:--c={tint(p)} aria-label={p?.name}>
 		<header>
-			<h2><span class="dot"></span>{p?.name}</h2>
+			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="frame.income" /></h2>
 		</header>
 		{@render money(balanceOf(f), true, moneyOf(f.personId).future)}
 
@@ -192,8 +194,8 @@
 			{#if !hasPlan(f) && data?.source}
 				<p class="note banner">{t('frame.noplan')} <button onclick={() => act({ action: 'copyPlan', personId: f.personId })}>{t('frame.copy')} {monthName(data.source)}</button></p>
 			{/if}
-			<div class="grid head" aria-hidden="true">
-				<span>{t('frame.cat')}</span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')}</span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
+			<div class="grid head">
+				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')}</span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
 			</div>
 			{#each f.groups as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
 				<div class="group">
@@ -238,6 +240,7 @@
 			<div class="adds">
 				<button onclick={() => addCategory(f.personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
 				<button onclick={() => addCategory(f.personId, null)}><Plus size={16} /> {t('cat.add')}</button>
+				<HelpIcon topic="categories.manage" />
 			</div>
 		{/if}
 	</section>
@@ -245,7 +248,7 @@
 
 <div class="head">
 	<div>
-		<h1>{t('frame.title')}</h1>
+		<h1>{t('frame.title')} <HelpIcon topic="frame.screen" /></h1>
 		<p class="remind">{t('frame.remind')}</p>
 	</div>
 	<MonthNav month={ui.month} onGo={load} />
@@ -268,7 +271,7 @@
 		{@const st = settlement}
 		{@const [a, b] = data.people}
 		<section class="card">
-			<h2><Users size={18} /> {t('shared.title')}</h2>
+			<h2><Users size={18} /> {t('shared.title')} <HelpIcon topic="shared.settle" /></h2>
 			{#if !anyShared}
 				<p class="note">{t('shared.hint')}</p>
 			{:else}

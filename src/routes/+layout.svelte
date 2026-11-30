@@ -170,5 +170,9 @@
 		.top {
 			gap: 6px;
 		}
+		/* six tabs take the whole row: the language is chosen in the settings */
+		.lang {
+			display: none;
+		}
 	}
 </style>

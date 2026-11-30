@@ -3,6 +3,7 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
+	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import type { Category } from '#lib/frame.js';
 	import { personReport, reportMonths, type MonthCell, type PersonReport, type ReportValue } from '#lib/report.js';
 	import { colorOf } from '#lib/palette.js';
@@ -132,7 +133,7 @@
 
 <div class="head">
 	<div>
-		<h1>{t('report.title')}</h1>
+		<h1>{t('report.title')} <HelpIcon topic="report.screen" /></h1>
 		<p class="remind">{t('report.remind')}</p>
 	</div>
 </div>

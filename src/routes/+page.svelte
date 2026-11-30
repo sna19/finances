@@ -5,6 +5,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import LineRow from '#lib/LineRow.svelte';
+	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -147,7 +148,7 @@
 	{@const p = person(b.personId)}
 	<section class="person" style:--c={tint(p)} aria-label={p?.name}>
 		<header>
-			<h2><span class="dot"></span>{p?.name}</h2>
+			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="balance.sections" /></h2>
 			<b class="num {sign(b.balance)}">{fmt(b.balance, i18n.locale, { sign: true })}</b>
 		</header>
 		{#each b.sections as s (s.section)}
@@ -174,7 +175,7 @@
 
 <div class="head">
 	<div>
-		<h1>{t('balance.title')}</h1>
+		<h1>{t('balance.title')} <HelpIcon topic="balance.screen" /></h1>
 		<p class="remind">{t('balance.remind')}</p>
 	</div>
 	<MonthNav {month} onGo={load} />
@@ -214,7 +215,7 @@
 	{:else}
 		{#if view === 'all'}
 			<section class="card family">
-				<h2>{t('sum.family')}</h2>
+				<h2>{t('sum.family')} <HelpIcon topic="balance.family" /></h2>
 				{@render summary(family)}
 				{#if family.inside}<p class="muted small">{t('sum.inside')}: <span class="num">{fmt(family.inside, i18n.locale)}</span></p>{/if}
 			</section>
@@ -233,7 +234,7 @@
 		<header><b>{l.label || t('line.more')}</b><button class="link" onclick={() => (more = null)}>{t('done')}</button></header>
 		{#if l.expr && l.expr !== String((l.amount ?? 0) / 100)}<p class="muted small">{t('line.breakdown')}: <span class="num">{l.expr}</span></p>{/if}
 		{#if l.section !== 'income' && l.section !== 'start'}
-			<p class="lbl">{t('line.transfer')}</p>
+			<p class="lbl">{t('line.transfer')} <HelpIcon topic="balance.transfer" size={16} /></p>
 			<div class="seg wrap">
 				<button class:on={l.transferTo === null} onclick={() => patchMore({ transferTo: null })}>{t('line.transfer.none')}</button>
 				{#each others as p (p.id)}<button class:on={l.transferTo === p.id} onclick={() => patchMore({ transferTo: p.id })}>{p.name}</button>{/each}
@@ -243,7 +244,7 @@
 				<label class="settles"><input type="checkbox" checked={l.settles} onchange={(e) => patchMore({ settles: e.currentTarget.checked })} /> {t('line.settles')}</label>
 			{/if}
 		{/if}
-		<p class="lbl">{t('line.carry')}</p>
+		<p class="lbl">{t('line.carry')} <HelpIcon topic="balance.carry" size={16} /></p>
 		<div class="seg">
 			{#each CARRIES as c (c)}<button class:on={l.carry === c} onclick={() => patchMore({ carry: c })}>{t(`carry.${c}` as Key)}</button>{/each}
 		</div>
