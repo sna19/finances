@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Category } from './frame.js';
 import { personReport, reportMonths, type MonthCell } from './report.js';
 
-const cat = (id: number, name: string, over: Partial<Category> = {}): Category => ({ id, personId: 1, parentId: null, isGroup: false, name, sortOrder: id, archived: false, ...over });
+const cat = (id: number, name: string, over: Partial<Category> = {}): Category => ({ id, personId: 1, parentId: null, isGroup: false, name, shared: false, sortOrder: id, archived: false, ...over });
 const cats = [
 	cat(1, 'Машина', { isGroup: true }),
 	cat(2, 'Топливо', { parentId: 1 }),

@@ -22,6 +22,8 @@ export interface Line {
 	expr: string | null;
 	amount: number | null;
 	transferTo: number | null;
+	/** a transfer that settles the month's shared expenses */
+	settles: boolean;
 	carry: Carry;
 	note: string | null;
 	sortOrder: number;
@@ -101,5 +103,5 @@ export function carried(prev: Line[], month: string): Omit<Line, 'id'>[] {
 	return prev
 		.filter((l) => l.carry !== 'none')
 		.sort(order)
-		.map((l) => ({ ...l, id: undefined, month, expr: l.carry === 'amount' ? l.expr : null, amount: l.carry === 'amount' ? l.amount : null, note: null }) as Omit<Line, 'id'>);
+		.map((l) => ({ ...l, id: undefined, month, expr: l.carry === 'amount' ? l.expr : null, amount: l.carry === 'amount' ? l.amount : null, note: null, settles: false }) as Omit<Line, 'id'>);
 }

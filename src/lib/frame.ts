@@ -8,6 +8,8 @@ export interface Category {
 	parentId: number | null;
 	isGroup: boolean;
 	name: string;
+	/** the family's expense (stage 5); on a group — all of its categories */
+	shared: boolean;
 	sortOrder: number;
 	archived: boolean;
 }

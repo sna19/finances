@@ -5,6 +5,8 @@
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Archive from '@lucide/svelte/icons/archive';
+	import Users from '@lucide/svelte/icons/users';
+	import { isShared, settle, sharedPaid, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
@@ -29,8 +31,9 @@
 		people: Person[];
 		categories: Category[];
 		cells: Cell[];
-		money: { personId: number; income: number; received: number; charged: number; future: number }[];
+		money: { personId: number; income: number; received: number; charged: number; settled: number; future: number }[];
 		source: string | null;
+		split: Split;
 	}
 	let data = $state<Data | null>(null);
 	let problem = $state<string | null>(null);
@@ -55,7 +58,7 @@
 
 	const frames = $derived(data ? data.people.map((p) => personFrame(p.id, data!.categories, data!.cells)) : []);
 	const shown = $derived(ui.view === 'all' ? frames : frames.filter((f) => f.personId === ui.view));
-	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, charged: 0, future: 0 };
+	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, received: 0, charged: 0, settled: 0, future: 0 };
 	const balanceOf = (f: PersonFrame) => frameBalance(f, moneyOf(f.personId).income, moneyOf(f.personId).charged);
 	const family = $derived(
 		frameBalance(
@@ -70,9 +73,38 @@
 	const sign = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 	const hasPlan = (f: PersonFrame) => f.groups.some((g) => g.rows.some((r) => r.cell?.plan != null));
 
+	// ── stage 5: the family's shared expenses and the month's settlement between the two ──
+	const shared = (c: Category) => isShared(c, data?.categories ?? []);
+	/** shared only because its group is: the mark is the group's to change */
+	const byGroup = (c: Category) => !c.isGroup && !c.shared && shared(c);
+	const anyShared = $derived((data?.categories ?? []).some((c) => c.shared && !c.archived));
+	const settlement = $derived.by(() => {
+		if (!data || data.people.length !== 2) return null;
+		const side = (id: number) => ({ personId: id, paid: sharedPaid(id, data!.categories, data!.cells), income: moneyOf(id).income - moneyOf(id).received, passed: moneyOf(id).settled });
+		const [a, b] = data.people;
+		return { ...settle(side(a.id), side(b.id), data.split), paid: [side(a.id).paid, side(b.id).paid] };
+	});
+	let customPct = $state('');
+	let recorded = $state(false);
+	async function setSplit(split: Split) {
+		await act({ action: 'split', split });
+	}
+	async function record() {
+		const st = settlement;
+		if (!st?.debtor || st.rest <= 0) return;
+		try {
+			await api('/api/lines', { action: 'add', month: ui.month, personId: st.debtor, section: 'other', label: t('shared.label'), expr: String(st.rest / 100), transferTo: st.creditor, settles: true });
+			recorded = true;
+			await load();
+		} catch (e) {
+			problem = (e as Error).message;
+		}
+	}
+
 	async function load(m = ui.month) {
 		try {
 			data = await api(`/api/frame?m=${m}`);
+			if (m !== ui.month) recorded = false;
 			ui.month = m;
 			problem = null;
 		} catch (e) {
@@ -168,7 +200,10 @@
 					{#if g.group}
 						{@const gr = g.group}
 						<div class="grid ghead">
-							<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
+							<span class="ncell">
+								<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
+								{#if gr.shared}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+							</span>
 							<span class="r num">{fmt(g.plan, i18n.locale)}</span>
 							<span class="r num">{fmt(g.fact, i18n.locale)}</span>
 							<span class="r num left {sign(g.plan - g.fact)}">{g.plan || g.fact ? fmt(g.plan - g.fact, i18n.locale, { sign: true }) : ''}</span>
@@ -180,7 +215,10 @@
 					{/if}
 					{#each g.rows.filter((r) => !onlyUsed || r.plan || r.fact || r.cell) as r (r.cat.id)}
 						<div class="grid row" class:archived={r.cat.archived}>
-							<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
+							<span class="ncell">
+								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
+								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+							</span>
 							<AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(r.cat.id, { planExpr: x })} />
 							<AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(r.cat.id, { factExpr: x })} />
 							<span class="r num left {sign(r.left)}">{r.plan || r.fact ? fmt(r.left, i18n.locale, { sign: true }) : ''}</span>
@@ -226,6 +264,47 @@
 			{@render money(family, false, (data?.money ?? []).reduce((s, m) => s + m.future, 0))}
 		</section>
 	{/if}
+	{#if ui.view === 'all' && settlement && data.categories.length}
+		{@const st = settlement}
+		{@const [a, b] = data.people}
+		<section class="card">
+			<h2><Users size={18} /> {t('shared.title')}</h2>
+			{#if !anyShared}
+				<p class="note">{t('shared.hint')}</p>
+			{:else}
+				<dl class="sum">
+					<div><dt>{t('shared.total')}</dt><dd class="num">{fmt(st.total, i18n.locale)}</dd></div>
+					{#each [a, b] as p, i (p.id)}
+						<div class="sep"><dt><span class="dot" style:--c={tint(p)}></span> {p.name}: {t('shared.paid')}</dt><dd class="num">{fmt(st.paid[i], i18n.locale)} <small>· {t('shared.share')} {fmt(st.shares[i], i18n.locale)}</small></dd></div>
+					{/each}
+				</dl>
+				<div class="splitrow">
+					<div class="seg small" role="radiogroup" aria-label={t('shared.share')}>
+						<button role="radio" aria-checked={data.split.mode === 'half'} class:on={data.split.mode === 'half'} onclick={() => setSplit({ mode: 'half' })}>{t('split.half')}</button>
+						<button role="radio" aria-checked={data.split.mode === 'income'} class:on={data.split.mode === 'income'} onclick={() => setSplit({ mode: 'income' })}>{t('split.income')}</button>
+						<button role="radio" aria-checked={data.split.mode === 'custom'} class:on={data.split.mode === 'custom'} onclick={() => ((customPct = String(st.pct)), setSplit({ mode: 'custom', pct: st.pct }))}>{t('split.custom')}</button>
+					</div>
+					{#if data.split.mode === 'custom'}
+						<label class="pct">{a.name} <input class="num" inputmode="decimal" value={customPct || String(st.pct)} onchange={(e) => setSplit({ mode: 'custom', pct: Number(e.currentTarget.value.replace(',', '.')) })} /> %</label>
+					{:else}
+						<span class="note">{a.name} {st.pct}% · {b.name} {Math.round((100 - st.pct) * 10) / 10}%</span>
+					{/if}
+				</div>
+				{#if !st.debtor}
+					<p class="verdict">{t('shared.even')}</p>
+				{:else}
+					<p class="verdict">{t('shared.owes')}: <b>{person(st.debtor)?.name}</b> <span class="arrow">→</span> <b>{person(st.creditor!)?.name}</b> <b class="num">{fmt(st.owes, i18n.locale)}</b></p>
+					{#if st.passed}<p class="note">{t('shared.passed')}: <span class="num">{fmt(st.passed, i18n.locale)}</span></p>{/if}
+					{#if st.rest > 0}
+						<p class="note">{t('shared.rest')}: <b class="num">{fmt(st.rest, i18n.locale)}</b></p>
+						{#if recorded}<p class="note ok">{t('shared.recorded')}</p>{:else}<button class="pill" onclick={record}>{t('shared.record')}</button>{/if}
+					{:else if st.rest < 0}
+						<p class="note">{t('shared.back')} <span class="num">{fmt(-st.rest, i18n.locale)}</span></p>
+					{/if}
+				{/if}
+			{/if}
+		</section>
+	{/if}
 	<div class="blocks" class:two={shown.length > 1}>
 		{#each shown as f (f.personId)}{@render block(f)}{/each}
 	</div>
@@ -244,6 +323,7 @@
 				{#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
 			</select>
 		{/if}
+		<label class="check"><input type="checkbox" checked={shared(c)} disabled={byGroup(c)} onchange={(e) => change({ shared: e.currentTarget.checked })} /> {byGroup(c) ? t('cat.shared.byGroup') : t('cat.shared')}</label>
 		<div class="seg">
 			<button onclick={() => change({ move: 'up' })}><ArrowUp size={16} /> {t('cat.up')}</button>
 			<button onclick={() => change({ move: 'down' })}><ArrowDown size={16} /> {t('cat.down')}</button>
@@ -337,6 +417,76 @@
 		font-size: 13px;
 		color: var(--muted);
 	}
+	.card h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.sum small {
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.splitrow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+		margin-top: 10px;
+	}
+	.seg.small {
+		display: inline-grid;
+	}
+	.seg.small button {
+		min-height: 34px;
+		padding: 0 12px;
+		font-size: 14px;
+	}
+	.seg.small button.on {
+		background: var(--surface);
+		font-weight: 700;
+	}
+	.pct {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 14px;
+	}
+	.pct input {
+		width: 4.5em;
+		min-height: 34px;
+		padding: 0 8px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--bg);
+		text-align: right;
+	}
+	.verdict {
+		margin: 12px 0 0;
+		font-size: 17px;
+	}
+	:global([dir='rtl']) .arrow {
+		display: inline-block;
+		transform: scaleX(-1);
+	}
+	.pill {
+		margin-top: 8px;
+		min-height: 38px;
+		padding: 0 14px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		cursor: pointer;
+	}
+	.note.ok {
+		color: var(--up);
+		font-weight: 600;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 40px;
+	}
 	.note a {
 		color: inherit;
 	}
@@ -381,6 +531,18 @@
 	}
 	.ghead .num {
 		font-size: 13px;
+	}
+	.ncell {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+	}
+	/* the family's expense: a small sign by the name */
+	.sh {
+		flex: none;
+		display: inline-flex;
+		padding-inline: 2px 6px;
+		color: var(--muted);
 	}
 	.name {
 		box-sizing: border-box;
@@ -512,12 +674,12 @@
 		.total {
 			padding-bottom: 4px;
 		}
-		.row > .name,
+		.row > .ncell,
 		.total > span:first-child {
 			grid-column: 1 / 4;
 			grid-row: 1;
 		}
-		.ghead > .name {
+		.ghead > .ncell {
 			grid-column: 1 / 3;
 			grid-row: 1;
 		}

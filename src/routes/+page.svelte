@@ -239,6 +239,9 @@
 				{#each others as p (p.id)}<button class:on={l.transferTo === p.id} onclick={() => patchMore({ transferTo: p.id })}>{p.name}</button>{/each}
 			</div>
 			<p class="muted small">{t('line.transfer.hint')}</p>
+			{#if l.transferTo !== null}
+				<label class="settles"><input type="checkbox" checked={l.settles} onchange={(e) => patchMore({ settles: e.currentTarget.checked })} /> {t('line.settles')}</label>
+			{/if}
 		{/if}
 		<p class="lbl">{t('line.carry')}</p>
 		<div class="seg">
@@ -533,6 +536,13 @@
 	.seg button.on {
 		background: var(--surface);
 		font-weight: 700;
+	}
+	.settles {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 36px;
+		font-size: 14px;
 	}
 	.danger {
 		display: inline-flex;

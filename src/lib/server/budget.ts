@@ -22,7 +22,9 @@ export interface Account {
 }
 
 const LINE = `select id, month, person_id as personId, section, account_id as accountId, label, expr, amount, transfer_to as transferTo,
-	carry, note, sort_order as sortOrder from lines`;
+	settles, carry, note, sort_order as sortOrder from lines`;
+type RawLine = Omit<Line, 'settles'> & { settles: number };
+const line = (r: RawLine): Line => ({ ...r, settles: !!r.settles });
 
 export const listPeople = (db: Database.Database) => db.prepare('select id, name, color from people order by sort_order, id').all() as Person[];
 export function listAccounts(db: Database.Database, withArchived = false): Account[] {
@@ -31,7 +33,7 @@ export function listAccounts(db: Database.Database, withArchived = false): Accou
 		.all() as (Omit<Account, 'joint' | 'archived'> & { joint: number; archivedAt: string | null })[];
 	return rows.map(({ archivedAt, ...r }) => ({ ...r, joint: !!r.joint, archived: archivedAt !== null }));
 }
-export const monthLines = (db: Database.Database, month: string) => db.prepare(`${LINE} where month = ? order by sort_order, id`).all(month) as Line[];
+export const monthLines = (db: Database.Database, month: string) => (db.prepare(`${LINE} where month = ? order by sort_order, id`).all(month) as RawLine[]).map(line);
 
 /** A month as the screen needs it: its lines, and the months around it that have any */
 export function getMonth(db: Database.Database, month: string) {
@@ -83,7 +85,7 @@ export function addLine(db: Database.Database, b: Record<string, unknown>): Line
 
 /** Changes what is given: label, the typed amount (its value is counted here), where it is passed, what it hands on */
 export function editLine(db: Database.Database, id: number, b: Record<string, unknown>): Line {
-	const cur = db.prepare(`${LINE} where id = ?`).get(id) as Line | undefined;
+	const cur = db.prepare(`${LINE} where id = ?`).get(id) as RawLine | undefined;
 	if (!cur) throw new InputError('Строка не найдена');
 	const set: Record<string, unknown> = {};
 	if (b.label !== undefined) set.label = String(b.label ?? '').trim().slice(0, 200);
@@ -99,7 +101,10 @@ export function editLine(db: Database.Database, id: number, b: Record<string, un
 		const to = b.transferTo === null ? null : personId(db, b.transferTo);
 		if (to === cur.personId) throw new InputError('Передать можно только другому');
 		set.transfer_to = to;
+		// not a transfer any more — it settles nothing
+		if (to === null) set.settles = 0;
 	}
+	if (b.settles !== undefined) set.settles = b.settles && (set.transfer_to ?? cur.transferTo) !== null && set.transfer_to !== null ? 1 : 0;
 	if (b.carry !== undefined) {
 		if (!CARRIES.includes(b.carry as Carry)) throw new InputError('Неверное «в следующий месяц»');
 		set.carry = b.carry;
@@ -111,7 +116,7 @@ export function editLine(db: Database.Database, id: number, b: Record<string, un
 	}
 	const cols = Object.keys(set);
 	if (cols.length) db.prepare(`update lines set ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`).run(...cols.map((c) => set[c]), id);
-	return db.prepare(`${LINE} where id = ?`).get(id) as Line;
+	return line(db.prepare(`${LINE} where id = ?`).get(id) as RawLine);
 }
 
 export function deleteLine(db: Database.Database, id: number) {

@@ -4,13 +4,14 @@ import { STARTER, type Category, type Cell } from '../frame.js';
 import { evalAmount, isMonth } from '../money.js';
 import { InputError, listPeople, monthLines } from './budget.js';
 import { goalsTotal } from '../goals.js';
+import { DEFAULT_SPLIT, isSplit, type Split } from '../shared.js';
 import { listGoals } from './goals.js';
 
 /** Stage 2 on the server: each person's categories and their plan and fact by month. */
 
-const CAT = `select id, person_id as personId, parent_id as parentId, is_group as isGroup, name, sort_order as sortOrder, archived_at as archivedAt from categories`;
-type Raw = Omit<Category, 'isGroup' | 'archived'> & { isGroup: number; archivedAt: string | null };
-const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGroup, archived: archivedAt !== null });
+const CAT = `select id, person_id as personId, parent_id as parentId, is_group as isGroup, name, shared, sort_order as sortOrder, archived_at as archivedAt from categories`;
+type Raw = Omit<Category, 'isGroup' | 'archived' | 'shared'> & { isGroup: number; shared: number; archivedAt: string | null };
+const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGroup, shared: !!r.shared, archived: archivedAt !== null });
 
 export const listCategories = (db: Database.Database) => (db.prepare(`${CAT} order by sort_order, id`).all() as Raw[]).map(cat);
 export const monthCells = (db: Database.Database, month: string) =>
@@ -30,10 +31,28 @@ export function getFrame(db: Database.Database, month: string) {
 		// passed to the other person is theirs to spend and to sort, not a charge of this one's categories
 		// what this month has to set aside for future expenses: a part of the frame the categories do not show
 		const future = goalsTotal(goals.filter((g) => g.personId === p.id), month).now;
-		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed, future };
+		// only the transfers made to settle the shared expenses count in the settlement — not a tax or a gift
+		const settled = lines.filter((l) => l.personId === p.id && l.transferTo !== null && l.settles).reduce((s, l) => s + (l.amount ?? 0), 0);
+		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed, settled, future };
 	});
 	const source = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source };
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, split: getSplit(db) };
+}
+
+/** How the family's shared expenses are split between the two; in halves until they say otherwise */
+export function getSplit(db: Database.Database): Split {
+	const r = db.prepare(`select value from settings where key = 'split'`).get() as { value: string } | undefined;
+	try {
+		const v = r ? JSON.parse(r.value) : null;
+		return isSplit(v) ? v : DEFAULT_SPLIT;
+	} catch {
+		return DEFAULT_SPLIT;
+	}
+}
+export function setSplit(db: Database.Database, v: unknown) {
+	if (!isSplit(v)) throw new InputError('Доля — пополам, по доходам или свой процент от 0 до 100');
+	const clean: Split = v.mode === 'custom' ? { mode: 'custom', pct: Math.round(v.pct * 10) / 10 } : { mode: v.mode };
+	db.prepare(`insert into settings (key, value) values ('split', ?) on conflict (key) do update set value = excluded.value`).run(JSON.stringify(clean));
 }
 
 function category(db: Database.Database, id: unknown): Category {
@@ -138,6 +157,7 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 			db.transaction(() => sibs.forEach((x, k) => set.run(orders[k] === orders[k - 1] ? orders[k] + k : orders[k], x.id)))();
 		}
 	}
+	if (b.shared !== undefined) db.prepare('update categories set shared = ? where id = ?').run(b.shared ? 1 : 0, c.id);
 	if (b.archived !== undefined) {
 		const at = b.archived ? new Date().toISOString() : null;
 		// a group goes to the archive with what stands in it; numbers already entered stay in their months

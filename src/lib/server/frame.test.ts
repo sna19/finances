@@ -60,7 +60,7 @@ describe('the frame of a month', () => {
 		addLine(db, { month: M, personId: a.id, section: 'income', label: 'Зарплата', expr: '1000' });
 		addLine(db, { month: M, personId: a.id, section: 'cards', label: 'Карта', expr: '1100' });
 		const money = getFrame(db, M).money.find((m) => m.personId === a.id)!;
-		expect(money).toEqual({ personId: a.id, income: 100000, received: 0, charged: 110000, future: 0 });
+		expect(money).toEqual({ personId: a.id, income: 100000, received: 0, charged: 110000, settled: 0, future: 0 });
 		expect(frameBalance(f, money.income, money.charged)).toEqual({ income: 100000, plan: 80000, free: 20000, fact: 102921, left: -22921, charged: 110000, unsorted: 7079 });
 		// emptied: the row goes
 		setCell(db, { month: M, categoryId: gifts, factExpr: '' });

@@ -62,6 +62,8 @@ export const lines = sqliteTable(
 		 * theirs, and is left out of the family's total — it did not leave the family.
 		 */
 		transferTo: integer().references(() => people.id),
+		/** a transfer made to settle the month's shared expenses (stage 5); other transfers are not counted there */
+		settles: integer({ mode: 'boolean' }).notNull().default(false),
 		/** what the next month takes of this line: amount (label and sum) | label | none */
 		carry: text().notNull().default('label'),
 		note: text(),
@@ -87,6 +89,8 @@ export const categories = sqliteTable(
 		parentId: integer(),
 		isGroup: integer({ mode: 'boolean' }).notNull().default(false),
 		name: text().notNull(),
+		/** an expense of the family, not of the person alone (stage 5); on a group — all of its categories */
+		shared: integer({ mode: 'boolean' }).notNull().default(false),
 		sortOrder: integer().notNull().default(0),
 		archivedAt: text(),
 		createdAt: now()
@@ -147,3 +151,9 @@ export const goals = sqliteTable(
 	},
 	(t) => [index('goals_person').on(t.personId)]
 );
+
+/** The family's own settings, key → value (JSON): how the shared expenses are split, and what comes later */
+export const settings = sqliteTable('settings', {
+	key: text().primaryKey(),
+	value: text().notNull()
+});

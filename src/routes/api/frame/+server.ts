@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
-import { copyPlan, getFrame, saveCategory, seedCategories, setCell } from '#lib/server/frame.js';
+import { copyPlan, getFrame, saveCategory, seedCategories, setCell, setSplit } from '#lib/server/frame.js';
 
 /** GET ?m=YYYY-MM — the month's frame: categories, plans and facts, incomes */
 export function GET({ url }) {
@@ -23,6 +23,7 @@ export async function POST({ request }) {
 		if (b.action === 'copyPlan') copyPlan(db, b.month, Number.isInteger(b.personId) ? b.personId : undefined);
 		else if (b.action === 'category') saveCategory(db, b);
 		else if (b.action === 'seed') seedCategories(db, b.personId, b.lang);
+		else if (b.action === 'split') setSplit(db, b.split);
 		else error(400, 'unknown action');
 		return json(getFrame(db, b.month));
 	} catch (e) {
