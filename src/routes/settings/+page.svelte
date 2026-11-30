@@ -48,7 +48,8 @@
 	interface Preview {
 		months: { month: string; sheet: string; format: string; main: Brief | null; second: Brief | null; warnings: string[] }[];
 		skipped: { sheet: string; reason: string }[];
-		stats?: { months: number; categories: number; cells: number; lines: number; kept: number };
+		future: number;
+		stats?: { months: number; categories: number; cells: number; lines: number; goals: number; kept: number };
 	}
 	let file = $state<File | null>(null);
 	let preview = $state<Preview | null>(null);
@@ -177,6 +178,7 @@
 				</tbody>
 			</table>
 		</div>
+		{#if p.future}<p class="muted">{t('import.future')}: {p.stats ? p.stats.goals : p.future}</p>{/if}
 		{#if p.skipped.length}<p class="muted">{t('import.skipped')}: {p.skipped.map((x) => x.sheet).join(', ')}</p>{/if}
 	{/if}
 </section>

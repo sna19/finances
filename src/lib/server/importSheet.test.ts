@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { openDb } from './db.js';
 import { listPeople, monthLines } from './budget.js';
 import { listCategories, monthCells } from './frame.js';
+import { listGoals } from './goals.js';
 import { applyImport, parseWorkbook } from './importSheet.js';
 import { readXlsx, type XSheet } from './xlsx.js';
 
@@ -93,7 +94,7 @@ describe('reading the spreadsheet', () => {
 
 		const { sqlite: db } = openDb(':memory:');
 		const [a, b] = listPeople(db);
-		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, kept: 0 });
+		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, goals: 0, kept: 0 });
 		// a second time nothing doubles: every person's month already has its numbers
 		expect(applyImport(db, p, a.id, b.id)).toMatchObject({ months: 0, cells: 0, lines: 0 });
 		const cats = listCategories(db);
@@ -103,4 +104,20 @@ describe('reading the spreadsheet', () => {
 		expect(monthCells(db, '2022-12')).toHaveLength(2);
 		expect(monthLines(db, '2026-11').filter((l) => l.personId === b.id).map((l) => [l.section, l.label, l.amount, l.carry])).toEqual([['cards', 'Её карта', 70000, 'label'], ['income', 'Её зарплата', 500000, 'label']]);
 	});
+
+	it('the sheet of future expenses gives yearly goals, once', () => {
+		const fut = sheet('עתידי', { A2: 'שנתי', A6: 'ינואר', A7: 'פברואר', B8: 'Страховка машины', C8: 6000, A9: 'מרץ', B11: 'День рождения', C11: '=500+500|1000', B12: 'Без суммы', A14: 'דצמבר', B15: 'Подарки', C15: 800, C17: '=SUM(C4:C16)|7800', D17: 'סה״כ' });
+		const p = parseWorkbook([fut]);
+		expect(p.future).toEqual([
+			{ due: '02', name: 'Страховка машины', amount: 600000, expr: '6000' },
+			{ due: '03', name: 'День рождения', amount: 100000, expr: '500+500' },
+			{ due: '12', name: 'Подарки', amount: 80000, expr: '800' }
+		]);
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		expect(applyImport(db, p, a.id, b.id).goals).toBe(3);
+		expect(applyImport(db, p, a.id, b.id).goals).toBe(0);
+		expect(listGoals(db).map((g) => [g.personId, g.name, g.kind, g.due, g.amount])).toEqual([[a.id, 'Страховка машины', 'yearly', '02', 600000], [a.id, 'День рождения', 'yearly', '03', 100000], [a.id, 'Подарки', 'yearly', '12', 80000]]);
+	});
 });
+

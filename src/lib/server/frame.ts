@@ -3,6 +3,8 @@ import { personBalance } from '../balance.js';
 import { STARTER, type Category, type Cell } from '../frame.js';
 import { evalAmount, isMonth } from '../money.js';
 import { InputError, listPeople, monthLines } from './budget.js';
+import { goalsTotal } from '../goals.js';
+import { listGoals } from './goals.js';
 
 /** Stage 2 on the server: each person's categories and their plan and fact by month. */
 
@@ -22,10 +24,13 @@ export function getFrame(db: Database.Database, month: string) {
 	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
 	const people = listPeople(db);
 	const lines = monthLines(db, month);
+	const goals = listGoals(db);
 	const money = people.map((p) => {
 		const b = personBalance(p.id, lines);
 		// passed to the other person is theirs to spend and to sort, not a charge of this one's categories
-		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed };
+		// what this month has to set aside for future expenses: a part of the frame the categories do not show
+		const future = goalsTotal(goals.filter((g) => g.personId === p.id), month).now;
+		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed, future };
 	});
 	const source = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
 	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source };

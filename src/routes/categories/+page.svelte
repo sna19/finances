@@ -29,7 +29,7 @@
 		people: Person[];
 		categories: Category[];
 		cells: Cell[];
-		money: { personId: number; income: number; received: number; charged: number }[];
+		money: { personId: number; income: number; received: number; charged: number; future: number }[];
 		source: string | null;
 	}
 	let data = $state<Data | null>(null);
@@ -55,7 +55,7 @@
 
 	const frames = $derived(data ? data.people.map((p) => personFrame(p.id, data!.categories, data!.cells)) : []);
 	const shown = $derived(ui.view === 'all' ? frames : frames.filter((f) => f.personId === ui.view));
-	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, charged: 0 };
+	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, charged: 0, future: 0 };
 	const balanceOf = (f: PersonFrame) => frameBalance(f, moneyOf(f.personId).income, moneyOf(f.personId).charged);
 	const family = $derived(
 		frameBalance(
@@ -118,7 +118,7 @@
 	}
 </script>
 
-{#snippet money(b: FrameBalance, withIncome: boolean)}
+{#snippet money(b: FrameBalance, withIncome: boolean, future = 0)}
 	<dl class="sum">
 		<div><dt>{t('frame.income')}</dt><dd class="num">{fmt(b.income, i18n.locale)}</dd></div>
 		<div><dt>{t('frame.plan')}</dt><dd class="num">{fmt(b.plan, i18n.locale)}</dd></div>
@@ -137,6 +137,7 @@
 	{:else if withIncome && !b.income}
 		<p class="note">{t('frame.noIncome')}</p>
 	{/if}
+	{#if future}<p class="note"><a href="/future">{t('frame.future')}</a>: <span class="num">{fmt(future, i18n.locale)}</span></p>{/if}
 {/snippet}
 
 {#snippet block(f: PersonFrame)}
@@ -146,7 +147,7 @@
 		<header>
 			<h2><span class="dot"></span>{p?.name}</h2>
 		</header>
-		{@render money(balanceOf(f), true)}
+		{@render money(balanceOf(f), true, moneyOf(f.personId).future)}
 
 		{#if !mine.length}
 			<p class="note">{t('frame.empty')}</p>
@@ -222,7 +223,7 @@
 	{#if ui.view === 'all'}
 		<section class="card">
 			<h2>{t('frame.family')}</h2>
-			{@render money(family, false)}
+			{@render money(family, false, (data?.money ?? []).reduce((s, m) => s + m.future, 0))}
 		</section>
 	{/if}
 	<div class="blocks" class:two={shown.length > 1}>
@@ -335,6 +336,9 @@
 		margin: 8px 0 0;
 		font-size: 13px;
 		color: var(--muted);
+	}
+	.note a {
+		color: inherit;
 	}
 	.banner button {
 		border: none;

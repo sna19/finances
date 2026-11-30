@@ -114,3 +114,36 @@ export const categoryMonths = sqliteTable(
 	},
 	(t) => [primaryKey({ columns: [t.categoryId, t.month] }), index('category_months_month').on(t.month)]
 );
+
+/**
+ * A future expense to save for (stage 4): a yearly one (car insurance every February) or a one-off with a date
+ * (a computer by June). `saved` is what is already set aside for it; the app says how much a month is still needed.
+ */
+export const goals = sqliteTable(
+	'goals',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		personId: integer()
+			.notNull()
+			.references(() => people.id),
+		name: text().notNull(),
+		/** yearly | once */
+		kind: text().notNull(),
+		/** yearly: the month of the year, «02»; once: the month it is due, «2027-06» */
+		due: text().notNull(),
+		amountExpr: text(),
+		amount: integer().notNull(),
+		savedExpr: text(),
+		saved: integer().notNull().default(0),
+		/** the month whose contribution is already set aside (one tap a month) */
+		savedMonth: text(),
+		/** yearly: the last occurrence paid, YYYY-MM — the next one is the first after it */
+		paidThrough: text(),
+		note: text(),
+		sortOrder: integer().notNull().default(0),
+		/** once: paid and closed */
+		doneAt: text(),
+		createdAt: now()
+	},
+	(t) => [index('goals_person').on(t.personId)]
+);

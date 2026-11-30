@@ -21,10 +21,10 @@ export async function POST({ request, url }) {
 		error(400, 'Файл не читается как .xlsx');
 	}
 	const months = parsed.months.map((m) => ({ month: m.month, sheet: m.sheet, format: m.format, main: brief(m.main), second: brief(m.second), warnings: m.warnings }));
-	if (url.searchParams.get('mode') !== 'apply') return json({ months, skipped: parsed.skipped });
+	if (url.searchParams.get('mode') !== 'apply') return json({ months, skipped: parsed.skipped, future: parsed.future.length });
 	try {
 		const stats = applyImport(getSqlite(), parsed, Number(url.searchParams.get('main')), Number(url.searchParams.get('second')));
-		return json({ months, skipped: parsed.skipped, stats });
+		return json({ months, skipped: parsed.skipped, future: parsed.future.length, stats });
 	} catch (e) {
 		if (e instanceof InputError) error(400, e.message);
 		throw e;

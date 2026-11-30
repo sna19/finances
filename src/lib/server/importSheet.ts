@@ -42,8 +42,16 @@ export interface ParsedMonth {
 	second: ParsedPart | null;
 	warnings: string[];
 }
+/** A yearly expense from the sheet of future expenses: the month of the year, the name, the sum */
+export interface ParsedFuture {
+	due: string;
+	name: string;
+	amount: number;
+	expr: string;
+}
 export interface Parsed {
 	months: ParsedMonth[];
+	future: ParsedFuture[];
 	skipped: { sheet: string; reason: string }[];
 }
 
@@ -202,8 +210,27 @@ function purchases(g: Grid, from: number): ParsedCat[] {
 	});
 }
 
+const HE_MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+
+/** The sheet «עתידי»: the months of a year down column A, under each — what falls due in it (name in B, sum in C) */
+function future(sheets: XSheet[]): ParsedFuture[] {
+	const s = sheets.find((x) => x.name.trim() === 'עתידי');
+	if (!s) return [];
+	const g = grid(s);
+	const out: ParsedFuture[] = [];
+	let due: string | null = null;
+	for (let r = 1; r <= g.maxRow; r++) {
+		const i = HE_MONTHS.indexOf(txt(g.at('A', r)));
+		if (i >= 0) due = String(i + 1).padStart(2, '0');
+		const name = txt(g.at('B', r));
+		const v = num(g.at('C', r));
+		if (due && name && v && v > 0) out.push({ due, name, amount: agorot(v), expr: exprOf(g.at('C', r), agorot(v)) });
+	}
+	return out;
+}
+
 export function parseWorkbook(sheets: XSheet[]): Parsed {
-	const out: Parsed = { months: [], skipped: [] };
+	const out: Parsed = { months: [], future: future(sheets), skipped: [] };
 	for (const s of sheets) {
 		const m = /^(.*?)\s*(\d\d)-(\d{4})$/.exec(s.name.trim());
 		if (!m) continue; // not a month's sheet: summaries, plans, trips
@@ -277,6 +304,8 @@ export interface ImportStats {
 	categories: number;
 	cells: number;
 	lines: number;
+	/** yearly future expenses, taken only when the app has none yet */
+	goals: number;
 	/** a person's month that already had numbers here was left as it is */
 	kept: number;
 }
@@ -289,7 +318,7 @@ export interface ImportStats {
 export function applyImport(db: Database.Database, parsed: Parsed, mainId: number, secondId: number): ImportStats {
 	for (const id of [mainId, secondId]) if (!db.prepare('select 1 from people where id = ?').get(id)) throw new InputError('Нет такого человека');
 	if (mainId === secondId) throw new InputError('Нужны два разных человека');
-	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, kept: 0 };
+	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, goals: 0, kept: 0 };
 	const findCat = db.prepare('select id from categories where person_id = ? and name = ? and is_group = ? and parent_id is ?');
 	const addCat = db.prepare('insert into categories (person_id, parent_id, is_group, name, sort_order) values (?, ?, ?, ?, (select coalesce(max(sort_order), 0) + 1 from categories))');
 	const made = new Set<number>();
@@ -338,6 +367,11 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 				}
 			}
 			if (any) stats.months++;
+		}
+		if (parsed.future.length && !db.prepare('select 1 from goals limit 1').get()) {
+			const add = db.prepare(`insert into goals (person_id, name, kind, due, amount_expr, amount, sort_order) values (?, ?, 'yearly', ?, ?, ?, ?)`);
+			parsed.future.forEach((f, i) => add.run(mainId, f.name, f.due, f.expr, f.amount, i + 1));
+			stats.goals = parsed.future.length;
 		}
 		const archive = db.prepare(`update categories set archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`);
 		for (const id of made) {

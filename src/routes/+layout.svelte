@@ -4,12 +4,14 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import LayoutList from '@lucide/svelte/icons/layout-list';
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
+	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 	import { i18n, t } from '#lib/i18n.svelte.js';
 
 	let { children } = $props();
 	const tabs = $derived([
 		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
 		{ href: '/categories', label: t('nav.frame'), icon: LayoutList, on: page.url.pathname.startsWith('/categories') },
+		{ href: '/future', label: t('nav.future'), icon: PiggyBank, on: page.url.pathname.startsWith('/future') },
 		{ href: '/report', label: t('nav.report'), icon: ChartColumn, on: page.url.pathname.startsWith('/report') },
 		{ href: '/settings', label: t('nav.settings'), icon: Settings, on: page.url.pathname.startsWith('/settings') }
 	]);
@@ -147,9 +149,20 @@
 		background: var(--surface);
 		color: var(--text);
 	}
-	@media (max-width: 520px) {
+	/* a phone: the tabs are icons, and the app's name gives them its place — the screen's title says where we are */
+	@media (max-width: 560px) {
 		nav a span {
 			display: none;
+		}
+		.brand {
+			display: none;
+		}
+		nav {
+			justify-content: space-between;
+		}
+		nav a {
+			min-width: 40px;
+			justify-content: center;
 		}
 	}
 </style>

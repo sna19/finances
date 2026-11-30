@@ -1,0 +1,95 @@
+import type Database from 'better-sqlite3';
+import { contribute, nextDue, type Goal } from '../goals.js';
+import { evalAmount, isMonth } from '../money.js';
+import { InputError, listPeople } from './budget.js';
+
+/** Stage 4 on the server: the future expenses each person saves for. */
+
+const GOAL = `select id, person_id as personId, name, kind, due, amount_expr as amountExpr, amount, saved_expr as savedExpr, saved,
+	saved_month as savedMonth, paid_through as paidThrough, note, sort_order as sortOrder, done_at as doneAt from goals`;
+type Raw = Omit<Goal, 'done'> & { doneAt: string | null };
+const goal = ({ doneAt, ...r }: Raw): Goal => ({ ...r, done: doneAt !== null });
+
+export const listGoals = (db: Database.Database, withDone = false) =>
+	(db.prepare(`${GOAL} ${withDone ? '' : 'where done_at is null'} order by sort_order, id`).all() as Raw[]).map(goal);
+export const getGoals = (db: Database.Database) => ({ people: listPeople(db), goals: listGoals(db) });
+
+function money(v: unknown, what: string, allowZero: boolean): { expr: string | null; value: number } {
+	const text = v === null || v === undefined ? '' : String(v).trim().slice(0, 1000);
+	const value = evalAmount(text);
+	if (text && value === null) throw new InputError(`${what} — число или сумма чисел: 120+35.5`);
+	if (!text && !allowZero) throw new InputError(`${what}: нужна сумма`);
+	if ((value ?? 0) < 0 || (!allowZero && !value)) throw new InputError(`${what}: больше нуля`);
+	return { expr: text || null, value: value ?? 0 };
+}
+
+/** A new goal, or a change of what is given */
+export function saveGoal(db: Database.Database, b: Record<string, unknown>): number {
+	const cur = b.id === undefined ? null : (db.prepare(`${GOAL} where id = ?`).get(b.id) as Raw | undefined);
+	if (b.id !== undefined && !cur) throw new InputError('Расход не найден');
+	const set: Record<string, unknown> = {};
+	if (!cur || b.name !== undefined) {
+		const name = String(b.name ?? '').trim();
+		if (!name || name.length > 120) throw new InputError('Название — до 120 знаков');
+		set.name = name;
+	}
+	if (!cur || b.personId !== undefined) {
+		if (!Number.isInteger(b.personId) || !db.prepare('select 1 from people where id = ?').get(b.personId)) throw new InputError('Нет такого человека');
+		set.person_id = b.personId;
+	}
+	const kind = (b.kind ?? cur?.kind) as string;
+	if (!cur || b.kind !== undefined || b.due !== undefined) {
+		if (kind !== 'yearly' && kind !== 'once') throw new InputError('Каждый год или один раз');
+		const due = String(b.due ?? cur?.due ?? '');
+		if (kind === 'yearly' ? !/^(0[1-9]|1[0-2])$/.test(due) : !isMonth(due)) throw new InputError('Нужен месяц');
+		set.kind = kind;
+		set.due = due;
+	}
+	if (!cur || b.amountExpr !== undefined) {
+		const a = money(b.amountExpr, 'Сумма', false);
+		set.amount_expr = a.expr;
+		set.amount = a.value;
+	}
+	if (b.savedExpr !== undefined) {
+		const a = money(b.savedExpr, 'Отложено', true);
+		set.saved_expr = a.expr;
+		set.saved = a.value;
+	}
+	if (b.note !== undefined) set.note = typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 1000) : null;
+	if (!cur) {
+		const n = (db.prepare('select coalesce(max(sort_order), 0) as n from goals').get() as { n: number }).n;
+		const cols = { ...set, sort_order: n + 1 } as Record<string, unknown>;
+		const keys = Object.keys(cols);
+		return Number(db.prepare(`insert into goals (${keys.join(', ')}) values (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => cols[k])).lastInsertRowid);
+	}
+	const keys = Object.keys(set);
+	if (keys.length) db.prepare(`update goals set ${keys.map((k) => `${k} = ?`).join(', ')} where id = ?`).run(...keys.map((k) => set[k]), cur.id);
+	return cur.id;
+}
+
+/**
+ * Paid: a one-off closes; a yearly one moves to the next year, and what was set aside goes down by its sum (what is
+ * over stays for the next time).
+ */
+export function payGoal(db: Database.Database, id: unknown, now: string) {
+	if (!isMonth(now)) throw new InputError('month must be YYYY-MM');
+	const r = db.prepare(`${GOAL} where id = ?`).get(id) as Raw | undefined;
+	if (!r) throw new InputError('Расход не найден');
+	const g = goal(r);
+	if (g.kind === 'once') db.prepare(`update goals set done_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`).run(g.id);
+	else db.prepare('update goals set paid_through = ?, saved = ?, saved_expr = null, saved_month = null where id = ?').run(nextDue(g, now), Math.max(0, g.saved - g.amount), g.id);
+}
+
+export function deleteGoal(db: Database.Database, id: unknown) {
+	db.prepare('delete from goals where id = ?').run(id);
+}
+
+/** The month's contribution is set aside — one tap for all the person's goals (or everyone's) */
+export function contributeMonth(db: Database.Database, now: string, personId?: number): number {
+	if (!isMonth(now)) throw new InputError('month must be YYYY-MM');
+	const mine = listGoals(db).filter((g) => !personId || g.personId === personId);
+	const set = db.prepare('update goals set saved = ?, saved_expr = null, saved_month = ? where id = ?');
+	const list = contribute(mine, now);
+	db.transaction(() => list.forEach((x) => set.run(x.saved, now, x.id)))();
+	return list.length;
+}

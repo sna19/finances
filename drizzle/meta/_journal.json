@@ -15,6 +15,13 @@
       "when": 1796066915166,
       "tag": "0001_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796069027903,
+      "tag": "0002_goals",
+      "breakpoints": true
     }
   ]
 }
