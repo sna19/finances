@@ -43,6 +43,13 @@
       "when": 1796156143043,
       "tag": "0005_plan",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796156885730,
+      "tag": "0006_groups_tags",
+      "breakpoints": true
     }
   ]
 }

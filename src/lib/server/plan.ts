@@ -1,20 +1,28 @@
 import type Database from 'better-sqlite3';
+import { personBalance } from '../balance.js';
 import { nextDue } from '../goals.js';
 import { evalAmount, isMonth } from '../money.js';
-import type { PlanItem } from '../plan.js';
-import { InputError, listPeople } from './budget.js';
+import type { PlanItem, Who } from '../plan.js';
+import { parseTags } from '../tags.js';
+import { InputError, listPeople, monthLines } from './budget.js';
+import { listCategories } from './frame.js';
 import { listGoals } from './goals.js';
+import { dropTags, listTags, setTags, tagsOf } from './tags.js';
 
 /** The month's planner on the server: the payments planned for a month, and what can be brought into it. */
 
-const ITEM = `select id, month, name, amount_expr as amountExpr, amount, who, person_id as personId, day, done, repeat, goal_id as goalId, note, sort_order as sortOrder from plan_items`;
-type Raw = Omit<PlanItem, 'done' | 'repeat'> & { done: number; repeat: number };
-const item = (r: Raw): PlanItem => ({ ...r, done: !!r.done, repeat: !!r.repeat });
-const monthItems = (db: Database.Database, month: string) => (db.prepare(`${ITEM} where month = ? order by sort_order, id`).all(month) as Raw[]).map(item);
+const ITEM = `select id, month, name, amount_expr as amountExpr, amount, who, person_id as personId, share_expr as shareExpr, share, category_id as categoryId,
+	day, done, repeat, goal_id as goalId, note, sort_order as sortOrder from plan_items`;
+type Raw = Omit<PlanItem, 'done' | 'repeat' | 'tags'> & { done: number; repeat: number };
+const item = (r: Raw, tags: number[] = []): PlanItem => ({ ...r, done: !!r.done, repeat: !!r.repeat, tags });
+function monthItems(db: Database.Database, month: string) {
+	const tags = tagsOf(db, 'plan');
+	return (db.prepare(`${ITEM} where month = ? order by sort_order, id`).all(month) as Raw[]).map((r) => item(r, tags.get(r.id) ?? []));
+}
 const one = (db: Database.Database, id: number) => {
 	const r = db.prepare(`${ITEM} where id = ?`).get(id) as Raw | undefined;
 	if (!r) throw new InputError('Такого платежа нет');
-	return item(r);
+	return item(r, tagsOf(db, 'plan').get(r.id) ?? []);
 };
 
 /**
@@ -28,7 +36,11 @@ export function getPlan(db: Database.Database, month: string) {
 	const goals = listGoals(db)
 		.filter((g) => !g.done && nextDue(g, month) === month && !taken.has(g.id))
 		.map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId }));
-	return { month, people: listPeople(db), items, goals, repeat: repeating(db, month, items) };
+	const people = listPeople(db);
+	// each one's balance of the month, when the month's balance is kept: the plan is held against it
+	const lines = monthLines(db, month);
+	const balances = lines.length ? Object.fromEntries(people.map((p) => [p.id, personBalance(p.id, lines).balance])) : null;
+	return { month, people, items, goals, repeat: repeating(db, month, items), categories: listCategories(db).filter((c) => !c.archived), tags: listTags(db), balances };
 }
 
 /** The repeating payments of the latest earlier month that this month does not have yet (by name) */
@@ -47,38 +59,67 @@ function amountOf(text: unknown): { expr: string | null; amount: number | null }
 	if (amount === null || amount < 0) throw new InputError('Сумма — число или сумма чисел: 330+300');
 	return { expr: t, amount };
 }
-function whoOf(db: Database.Database, who: unknown, personId: unknown): { who: 'split' | 'person'; personId: number | null } {
-	if (who === 'split') return { who: 'split', personId: null };
-	if (who !== 'person' || !listPeople(db).some((p) => p.id === personId)) throw new InputError('Кто платит: пополам или один из двоих');
-	return { who: 'person', personId: personId as number };
+function whoOf(db: Database.Database, who: unknown, personId: unknown): { who: Who; personId: number | null } {
+	if (who === 'none' || who === 'split') return { who, personId: null };
+	if ((who !== 'person' && who !== 'parts') || !listPeople(db).some((p) => p.id === personId)) throw new InputError('Кто платит: пока никто, пополам, один из двоих или каждый свою часть');
+	return { who, personId: personId as number };
+}
+function categoryOf(db: Database.Database, v: unknown): number | null {
+	if (v === null || v === undefined || v === '') return null;
+	if (!Number.isInteger(v) || !db.prepare('select 1 from categories where id = ?').get(v)) throw new InputError('Такой категории нет');
+	return v as number;
 }
 const nameOf = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 120) : '');
 const nextOrder = (db: Database.Database, month: string) => (db.prepare('select coalesce(max(sort_order), 0) + 1 as n from plan_items where month = ?').get(month) as { n: number }).n;
 
-const INSERT = `insert into plan_items (month, name, amount_expr, amount, who, person_id, day, repeat, goal_id, note, sort_order)
-	values (@month, @name, @expr, @amount, @who, @personId, @day, @repeat, @goalId, @note, @sortOrder)`;
+const INSERT = `insert into plan_items (month, name, amount_expr, amount, who, person_id, share_expr, share, category_id, day, repeat, goal_id, note, sort_order)
+	values (@month, @name, @expr, @amount, @who, @personId, @shareExpr, @share, @categoryId, @day, @repeat, @goalId, @note, @sortOrder)`;
 
-/** A new payment: { month, name, expr, who, personId, goalId? } — from a future expense it takes its name, sum and payer */
+/**
+ * A new expense: { month, name, expr, who?, personId?, categoryId?, goalId? }. It comes in not divided unless told
+ * otherwise; «#слово» in its name becomes a tag. From a future expense it takes the name, the sum, the category,
+ * the tags and the payer.
+ */
 export function addItem(db: Database.Database, b: Record<string, unknown>): PlanItem {
 	if (!isMonth(b.month)) throw new InputError('month must be YYYY-MM');
 	const month = b.month;
-	let fields = { name: nameOf(b.name), ...amountOf(b.expr), ...whoOf(db, b.who ?? 'split', b.personId), goalId: null as number | null };
+	const typed = parseTags(nameOf(b.name));
+	let fields = { name: typed.name, ...amountOf(b.expr), ...whoOf(db, b.who ?? 'none', b.personId), categoryId: categoryOf(db, b.categoryId), goalId: null as number | null };
+	let tags = typed.tags;
 	if (b.goalId !== undefined && b.goalId !== null) {
 		const g = listGoals(db).find((x) => x.id === b.goalId);
 		if (!g) throw new InputError('Такого будущего расхода нет');
 		if (monthItems(db, month).some((i) => i.goalId === g.id)) throw new InputError('Этот расход уже в плане месяца');
-		fields = { name: g.name, expr: g.amountExpr ?? String(g.amount / 100), amount: g.amount, who: 'person', personId: g.personId, goalId: g.id };
+		fields = { name: g.name, expr: g.amountExpr ?? String(g.amount / 100), amount: g.amount, who: 'person', personId: g.personId, categoryId: g.categoryId ?? null, goalId: g.id };
+		const all = listTags(db);
+		tags = (g.tags ?? []).map((id) => all.find((t) => t.id === id)?.name).filter((x): x is string => !!x);
 	}
 	if (!fields.name && fields.amount === null) throw new InputError('Что оплатить — название или сумма');
-	const id = Number(db.prepare(INSERT).run({ month, ...fields, day: null, repeat: 0, note: null, sortOrder: nextOrder(db, month) }).lastInsertRowid);
+	const id = Number(db.prepare(INSERT).run({ month, ...fields, shareExpr: null, share: null, day: null, repeat: 0, note: null, sortOrder: nextOrder(db, month) }).lastInsertRowid);
+	if (tags.length) setTags(db, 'plan', id, tags);
 	return one(db, id);
 }
 
-/** A change: any of name, expr, who + personId, day, done, repeat, note */
+/** A change: any of name, expr, who + personId, shareExpr, categoryId, tags, day, done, repeat, note */
 export function editItem(db: Database.Database, id: number, b: Record<string, unknown>): PlanItem {
 	const cur = one(db, id);
 	const set: Record<string, unknown> = {};
-	if (b.name !== undefined) set.name = nameOf(b.name);
+	if (b.name !== undefined) {
+		// a tag typed into the name is added to the ones it has
+		const typed = parseTags(nameOf(b.name));
+		set.name = typed.name;
+		if (typed.tags.length) {
+			const all = listTags(db);
+			setTags(db, 'plan', id, [...cur.tags.map((t) => all.find((x) => x.id === t)?.name ?? ''), ...typed.tags].filter(Boolean));
+		}
+	}
+	if (b.tags !== undefined) setTags(db, 'plan', id, b.tags);
+	if (b.categoryId !== undefined) set.category_id = categoryOf(db, b.categoryId);
+	if (b.shareExpr !== undefined) {
+		const a = amountOf(b.shareExpr);
+		set.share_expr = a.expr;
+		set.share = a.amount;
+	}
 	if (b.expr !== undefined) {
 		const a = amountOf(b.expr);
 		set.amount_expr = a.expr;
@@ -105,6 +146,7 @@ export function editItem(db: Database.Database, id: number, b: Record<string, un
 export function deleteItem(db: Database.Database, id: number) {
 	one(db, id);
 	db.prepare('delete from plan_items where id = ?').run(id);
+	dropTags(db, 'plan', id);
 }
 
 /** The month takes the repeating payments of the latest earlier month it does not have yet: not paid, the same day */
@@ -115,7 +157,12 @@ export function takeRepeating(db: Database.Database, month: string): PlanItem[] 
 	const add = db.prepare(INSERT);
 	db.transaction(() => {
 		let n = nextOrder(db, month);
-		for (const i of r.items) add.run({ month, name: i.name, expr: i.amountExpr, amount: i.amount, who: i.who, personId: i.personId, day: i.day, repeat: 1, goalId: null, note: i.note, sortOrder: n++ });
+		const all = listTags(db);
+		for (const i of r.items) {
+			const id = Number(add.run({ month, name: i.name, expr: i.amountExpr, amount: i.amount, who: i.who, personId: i.personId, shareExpr: i.shareExpr, share: i.share, categoryId: i.categoryId, day: i.day, repeat: 1, goalId: null, note: i.note, sortOrder: n++ }).lastInsertRowid);
+			const names = i.tags.map((t) => all.find((x) => x.id === t)?.name).filter((x): x is string => !!x);
+			if (names.length) setTags(db, 'plan', id, names);
+		}
 	})();
 	return monthItems(db, month);
 }

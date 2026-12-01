@@ -1,8 +1,10 @@
 /**
- * The month's planner (1.12.2026), apart from the database: the payments ahead in a month and who pays each —
- * halves between the two, or one of them all of it — and what that makes for each of them.
+ * The month's planner, apart from the database. A month is planned in two steps (owner 2.12.2026: «нужно собрать
+ * сначала расходы, а потом разделить оплату на двоих; каждый возьмёт свою часть»): the expenses are collected, each
+ * with nobody to pay it yet; then each is divided — halves, all of it to one, or a part to each — and what each
+ * took is their part of the month.
  */
-export type Who = 'split' | 'person';
+export type Who = 'none' | 'split' | 'person' | 'parts';
 
 export interface PlanItem {
 	id: number;
@@ -11,56 +13,69 @@ export interface PlanItem {
 	amountExpr: string | null;
 	amount: number | null;
 	who: Who;
-	/** who pays, when it is one person's */
+	/** person: who pays it all; parts: whose part `share` is */
 	personId: number | null;
+	shareExpr: string | null;
+	share: number | null;
+	categoryId: number | null;
 	day: number | null;
 	done: boolean;
 	repeat: boolean;
 	goalId: number | null;
 	note: string | null;
 	sortOrder: number;
+	tags: number[];
 }
 
 /**
- * What a payment asks of each person, in agorot: one person's — all of it; halves — the sum divided between the
- * people, the odd agora to the first of them, so the parts always add up to the sum.
+ * What a payment asks of each person, in agorot. Not divided yet — nothing of anybody. One person's — all of it.
+ * Halves — the sum between the people, the odd agora to the first. Parts — one takes the part typed (never more
+ * than the sum), the other the rest. The parts always add up to the sum.
  */
-export function sharesOf(item: Pick<PlanItem, 'amount' | 'who' | 'personId'>, people: number[]): Record<number, number> {
+export function sharesOf(item: Pick<PlanItem, 'amount' | 'who' | 'personId' | 'share'>, people: number[]): Record<number, number> {
 	const out: Record<number, number> = Object.fromEntries(people.map((p) => [p, 0]));
 	const a = item.amount ?? 0;
+	if (item.who === 'none' || !people.length) return out;
 	if (item.who === 'person') {
 		if (item.personId !== null && item.personId in out) out[item.personId] = a;
 		return out;
 	}
-	if (!people.length) return out;
+	if (item.who === 'parts' && item.personId !== null && item.personId in out && people.length === 2) {
+		const mine = Math.max(0, Math.min(a, item.share ?? 0));
+		out[item.personId] = mine;
+		out[people.find((p) => p !== item.personId)!] = a - mine;
+		return out;
+	}
 	const part = Math.trunc(a / people.length);
 	people.forEach((p, i) => (out[p] = part + (i < Math.abs(a - part * people.length) ? Math.sign(a) : 0)));
 	return out;
 }
 
 export interface PlanTotals {
-	/** everything planned, what of it is paid, what is still ahead */
+	/** everything collected, what of it is paid, what is still ahead */
 	total: number;
 	paid: number;
 	left: number;
-	/** of the total: the payments divided in halves */
-	shared: number;
-	people: { id: number; total: number; paid: number; left: number; own: number; shared: number }[];
+	/** collected and not divided yet: nobody's part */
+	unassigned: number;
+	undivided: number;
+	people: { id: number; total: number; paid: number; left: number }[];
 }
 
 export function planTotals(items: PlanItem[], people: number[]): PlanTotals {
-	const out: PlanTotals = { total: 0, paid: 0, left: 0, shared: 0, people: people.map((id) => ({ id, total: 0, paid: 0, left: 0, own: 0, shared: 0 })) };
+	const out: PlanTotals = { total: 0, paid: 0, left: 0, unassigned: 0, undivided: 0, people: people.map((id) => ({ id, total: 0, paid: 0, left: 0 })) };
 	for (const it of items) {
 		const a = it.amount ?? 0;
 		out.total += a;
 		if (it.done) out.paid += a;
-		if (it.who === 'split') out.shared += a;
+		if (it.who === 'none') {
+			out.unassigned += a;
+			out.undivided++;
+		}
 		const sh = sharesOf(it, people);
 		for (const p of out.people) {
 			p.total += sh[p.id];
 			if (it.done) p.paid += sh[p.id];
-			if (it.who === 'split') p.shared += sh[p.id];
-			else p.own += sh[p.id];
 		}
 	}
 	out.left = out.total - out.paid;
@@ -68,7 +83,7 @@ export function planTotals(items: PlanItem[], people: number[]): PlanTotals {
 	return out;
 }
 
-/** The order of the list: what is still ahead first, by its day (the undated last), then as entered */
+/** The order of a list: what is still ahead first, by its day (the undated last), then as entered */
 export function planOrder(a: PlanItem, b: PlanItem) {
 	return Number(a.done) - Number(b.done) || (a.day ?? 99) - (b.day ?? 99) || a.sortOrder - b.sortOrder || a.id - b.id;
 }

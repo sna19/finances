@@ -20,6 +20,9 @@ export interface Goal {
 	note: string | null;
 	sortOrder: number;
 	done: boolean;
+	/** the category it belongs to: the list is grouped by its group */
+	categoryId?: number | null;
+	tags?: number[];
 }
 
 export const monthsBetween = (from: string, to: string) => (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5)) - Number(from.slice(5));

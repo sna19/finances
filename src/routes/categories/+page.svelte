@@ -6,6 +6,8 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Archive from '@lucide/svelte/icons/archive';
 	import Users from '@lucide/svelte/icons/users';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { foldStore } from '#lib/groups.js';
 	import { isShared, settle, sharedPaid, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
@@ -48,6 +50,22 @@
 			/* ignore */
 		}
 	});
+	// 2.12.2026: the long tree folds by group, and a row of the groups' names at the top leads straight to one
+	const folds = foldStore('categories');
+	let closed = $state<string[]>([]);
+	onMount(() => (closed = folds.read()));
+	const shut = (id: number) => closed.includes(String(id));
+	function fold(id: number, to?: boolean) {
+		const k = String(id);
+		const close = to ?? !closed.includes(k);
+		closed = close ? [...new Set([...closed, k])] : closed.filter((x) => x !== k);
+		folds.write(closed);
+	}
+	async function jump(id: number) {
+		fold(id, false);
+		await tick();
+		document.getElementById(`grp-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
 	function toggleUsed() {
 		onlyUsed = !onlyUsed;
 		try {
@@ -70,6 +88,12 @@
 		)
 	);
 	const person = (id: number) => data?.people.find((p) => p.id === id);
+	const jumpGroups = $derived(shown.flatMap((f) => f.groups.filter((g) => g.group).map((g) => ({ id: g.group!.id, name: g.group!.name, personId: f.personId, fact: g.fact }))));
+	function foldAll() {
+		const all = jumpGroups.map((g) => String(g.id));
+		closed = all.every((k) => closed.includes(k)) ? closed.filter((k) => !all.includes(k)) : [...new Set([...closed, ...all])];
+		folds.write(closed);
+	}
 	const tint = (p: Person | undefined) => (p ? colorOf(p.color)[ui.dark ? 'dark' : 'light'] : 'var(--muted)');
 	const sign = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 	const hasPlan = (f: PersonFrame) => f.groups.some((g) => g.rows.some((r) => r.cell?.plan != null));
@@ -198,11 +222,12 @@
 				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')}</span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
 			</div>
 			{#each f.groups as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
-				<div class="group">
+				<div class="group" id={g.group ? `grp-${g.group.id}` : undefined} class:shut={!!g.group && shut(g.group.id)}>
 					{#if g.group}
 						{@const gr = g.group}
 						<div class="grid ghead">
 							<span class="ncell">
+								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
 								<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
 								{#if gr.shared}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 							</span>
@@ -215,7 +240,7 @@
 							</span>
 						</div>
 					{/if}
-					{#each g.rows.filter((r) => !onlyUsed || r.plan || r.fact || r.cell) as r (r.cat.id)}
+					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
 						<div class="grid row" class:archived={r.cat.archived}>
 							<span class="ncell">
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
@@ -259,7 +284,18 @@
 {#if data}
 	<ViewSwitch people={data.people} />
 	{#if data.categories.length}
-		<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
+		<div class="toolsrow">
+			<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
+			{#if jumpGroups.length}<button class="foldall" onclick={foldAll}>{jumpGroups.every((g) => closed.includes(String(g.id))) ? t('fold.open') : t('fold.close')}</button>{/if}
+		</div>
+		{#if jumpGroups.length > 1}
+			<nav class="jump" aria-label={t('frame.jump')}>
+				<HelpIcon topic="frame.jump" size={16} />
+				{#each jumpGroups as g (g.id)}
+					<button style:--c={tint(person(g.personId))} onclick={() => jump(g.id)}>{#if ui.view === 'all'}<span class="dot"></span>{/if}{g.name}</button>
+				{/each}
+			</nav>
+		{/if}
 	{/if}
 	{#if ui.view === 'all'}
 		<section class="card">
@@ -337,6 +373,62 @@
 {/if}
 
 <style>
+	.toolsrow {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.foldall {
+		min-height: 32px;
+		padding: 0 4px;
+		border: none;
+		background: none;
+		color: var(--muted);
+		font-size: 13px;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	/* the groups' names in one row that stays at the top: a tap leads to the group and opens it */
+	.jump {
+		position: sticky;
+		top: 0;
+		z-index: 5;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0 -12px 12px;
+		padding: 8px 12px;
+		overflow-x: auto;
+		background: var(--bg);
+		scrollbar-width: none;
+	}
+	.jump button {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
+		font-size: 13px;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.group {
+		scroll-margin-top: 56px;
+	}
+	.chev {
+		transition: transform 0.15s;
+	}
+	.shut .chev {
+		transform: rotate(-90deg);
+	}
+	:global([dir='rtl']) .shut .chev {
+		transform: rotate(90deg);
+	}
 	.head {
 		display: flex;
 		flex-wrap: wrap;

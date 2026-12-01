@@ -145,6 +145,8 @@ export const goals = sqliteTable(
 		paidThrough: text(),
 		note: text(),
 		sortOrder: integer().notNull().default(0),
+		/** the category it belongs to: the future expenses are grouped by its group */
+		categoryId: integer(),
 		/** once: paid and closed */
 		doneAt: text(),
 		createdAt: now()
@@ -166,7 +168,7 @@ export const planItems = sqliteTable(
 		name: text().notNull().default(''),
 		amountExpr: text(),
 		amount: integer(),
-		/** split — halves between the two; person — `personId` pays it all */
+		/** none — collected, not divided yet; split — halves; person — `personId` pays it all; parts — `personId` takes `share` */
 		who: text().notNull().default('split'),
 		personId: integer().references(() => people.id),
 		/** the day of the month it falls on, when known */
@@ -176,11 +178,39 @@ export const planItems = sqliteTable(
 		repeat: integer({ mode: 'boolean' }).notNull().default(false),
 		/** the future expense (goals) it was taken from */
 		goalId: integer(),
+		/** who = parts: the part `personId` takes of it, typed as amounts are; the other takes the rest */
+		shareExpr: text(),
+		share: integer(),
+		/** the category it stands under (of either person's tree): the list is grouped by its group */
+		categoryId: integer(),
 		note: text(),
 		sortOrder: integer().notNull().default(0),
 		createdAt: now()
 	},
 	(t) => [index('plan_items_month').on(t.month)]
+);
+
+/**
+ * Tags (2.12.2026): a word that cuts across the people and the categories — a car, a child, a project. An expense
+ * carries any number of them; a tag shows what was spent under it.
+ */
+export const tags = sqliteTable('tags', {
+	id: integer().primaryKey({ autoIncrement: true }),
+	name: text().notNull(),
+	createdAt: now()
+});
+
+/** A tag on a thing: kind — plan (a planned payment) | goal (a future expense); refId — its id */
+export const tagLinks = sqliteTable(
+	'tag_links',
+	{
+		tagId: integer()
+			.notNull()
+			.references(() => tags.id),
+		kind: text().notNull(),
+		refId: integer().notNull()
+	},
+	(t) => [primaryKey({ columns: [t.tagId, t.kind, t.refId] }), index('tag_links_ref').on(t.kind, t.refId)]
 );
 
 /** The family's own settings, key → value (JSON): how the shared expenses are split, and what comes later */

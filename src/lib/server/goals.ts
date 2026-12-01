@@ -2,17 +2,26 @@ import type Database from 'better-sqlite3';
 import { contribute, nextDue, type Goal } from '../goals.js';
 import { evalAmount, isMonth } from '../money.js';
 import { InputError, listPeople } from './budget.js';
+import { parseTags } from '../tags.js';
+import { dropTags, listTags, setTags, tagsOf } from './tags.js';
 
 /** Stage 4 on the server: the future expenses each person saves for. */
 
 const GOAL = `select id, person_id as personId, name, kind, due, amount_expr as amountExpr, amount, saved_expr as savedExpr, saved,
-	saved_month as savedMonth, paid_through as paidThrough, note, sort_order as sortOrder, done_at as doneAt from goals`;
+	saved_month as savedMonth, paid_through as paidThrough, note, sort_order as sortOrder, done_at as doneAt, category_id as categoryId from goals`;
 type Raw = Omit<Goal, 'done'> & { doneAt: string | null };
 const goal = ({ doneAt, ...r }: Raw): Goal => ({ ...r, done: doneAt !== null });
 
-export const listGoals = (db: Database.Database, withDone = false) =>
-	(db.prepare(`${GOAL} ${withDone ? '' : 'where done_at is null'} order by sort_order, id`).all() as Raw[]).map(goal);
-export const getGoals = (db: Database.Database) => ({ people: listPeople(db), goals: listGoals(db) });
+export function listGoals(db: Database.Database, withDone = false) {
+	const tags = tagsOf(db, 'goal');
+	return (db.prepare(`${GOAL} ${withDone ? '' : 'where done_at is null'} order by sort_order, id`).all() as Raw[]).map((r) => ({ ...goal(r), tags: tags.get(r.id) ?? [] }));
+}
+export const getGoals = (db: Database.Database) => ({
+	people: listPeople(db),
+	goals: listGoals(db),
+	categories: (db.prepare('select id, person_id as personId, parent_id as parentId, is_group as isGroup, name, shared, sort_order as sortOrder, archived_at is not null as archived from categories where archived_at is null order by sort_order, id').all() as Record<string, unknown>[]).map((c) => ({ ...c, isGroup: !!c.isGroup, shared: !!c.shared, archived: false })),
+	tags: listTags(db)
+});
 
 function money(v: unknown, what: string, allowZero: boolean): { expr: string | null; value: number } {
 	const text = v === null || v === undefined ? '' : String(v).trim().slice(0, 1000);
@@ -28,6 +37,19 @@ export function saveGoal(db: Database.Database, b: Record<string, unknown>): num
 	const cur = b.id === undefined ? null : (db.prepare(`${GOAL} where id = ?`).get(b.id) as Raw | undefined);
 	if (b.id !== undefined && !cur) throw new InputError('Расход не найден');
 	const set: Record<string, unknown> = {};
+	// «#слово» typed into the name becomes a tag; `tags` given as a list replaces them all
+	let tags: string[] | null = Array.isArray(b.tags) ? (b.tags as string[]) : null;
+	if (b.name !== undefined) {
+		const typed = parseTags(String(b.name ?? ''));
+		if (typed.tags.length) {
+			b = { ...b, name: typed.name };
+			tags = [...(tags ?? []), ...typed.tags];
+		}
+	}
+	if (b.categoryId !== undefined) {
+		if (b.categoryId !== null && (!Number.isInteger(b.categoryId) || !db.prepare('select 1 from categories where id = ?').get(b.categoryId))) throw new InputError('Такой категории нет');
+		set.category_id = b.categoryId;
+	}
 	if (!cur || b.name !== undefined) {
 		const name = String(b.name ?? '').trim();
 		if (!name || name.length > 120) throw new InputError('Название — до 120 знаков');
@@ -60,10 +82,13 @@ export function saveGoal(db: Database.Database, b: Record<string, unknown>): num
 		const n = (db.prepare('select coalesce(max(sort_order), 0) as n from goals').get() as { n: number }).n;
 		const cols = { ...set, sort_order: n + 1 } as Record<string, unknown>;
 		const keys = Object.keys(cols);
-		return Number(db.prepare(`insert into goals (${keys.join(', ')}) values (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => cols[k])).lastInsertRowid);
+		const id = Number(db.prepare(`insert into goals (${keys.join(', ')}) values (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => cols[k])).lastInsertRowid);
+		if (tags) setTags(db, 'goal', id, tags);
+		return id;
 	}
 	const keys = Object.keys(set);
 	if (keys.length) db.prepare(`update goals set ${keys.map((k) => `${k} = ?`).join(', ')} where id = ?`).run(...keys.map((k) => set[k]), cur.id);
+	if (tags) setTags(db, 'goal', cur.id, tags);
 	return cur.id;
 }
 
@@ -82,6 +107,7 @@ export function payGoal(db: Database.Database, id: unknown, now: string) {
 
 export function deleteGoal(db: Database.Database, id: unknown) {
 	db.prepare('delete from goals where id = ?').run(id);
+	if (Number.isInteger(id)) dropTags(db, 'goal', id as number);
 }
 
 /** The month's contribution is set aside — one tap for all the person's goals (or everyone's) */
