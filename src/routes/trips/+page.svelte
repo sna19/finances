@@ -7,6 +7,8 @@
 	import X from '@lucide/svelte/icons/x';
 	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 	import AmountInput from '#lib/AmountInput.svelte';
+	import Comment from '#lib/Comment.svelte';
+	import { comments, loadComments, saveComment } from '#lib/comments.svelte.js';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { tripSummary, type Article, type Fact, type Trip } from '#lib/trips.js';
@@ -69,6 +71,7 @@
 		}
 	}
 	onMount(() => {
+		loadComments();
 		const id = Number(page.url.searchParams.get('id'));
 		if (id)
 			open(id).then(() => {
@@ -178,11 +181,11 @@
 			{@const a = r.article}
 			<div class="grid row" class:all={!who}>
 				<input class="name" data-art={a.id} value={a.name} maxlength="80" aria-label={t('trip.article')} onchange={(e) => tell({ action: 'article', id: a.id, name: e.currentTarget.value })} />
-				<AmountInput quiet col="trip-plan" label="{t('trip.plan')}: {a.name}" value={a.plan} expr={a.planExpr} onCommit={(x) => act({ action: 'article', id: a.id, planExpr: x })} />
+				<Comment text={comments.map[`trip:${a.id}:plan`]} onSave={(x) => saveComment(`trip:${a.id}:plan`, x)}><AmountInput quiet col="trip-plan" label="{t('trip.plan')}: {a.name}" value={a.plan} expr={a.planExpr} onCommit={(x) => act({ action: 'article', id: a.id, planExpr: x })} /></Comment>
 				{#if who}
 					{@const f = factOf(a.id, who.id)}
-					<AmountInput col="trip-ils" label="₪: {a.name}" value={f?.ils ?? null} expr={f?.ilsExpr ?? null} onCommit={(x) => act({ action: 'fact', articleId: a.id, personId: who.id, ilsExpr: x })} />
-					<AmountInput col="trip-cur" label="{tr.currency}: {a.name}" value={f?.cur ?? null} expr={f?.curExpr ?? null} onCommit={(x) => act({ action: 'fact', articleId: a.id, personId: who.id, curExpr: x })} />
+					<Comment text={comments.map[`trip:${a.id}:${who.id}:ils`]} onSave={(x) => saveComment(`trip:${a.id}:${who.id}:ils`, x)}><AmountInput col="trip-ils" label="₪: {a.name}" value={f?.ils ?? null} expr={f?.ilsExpr ?? null} onCommit={(x) => act({ action: 'fact', articleId: a.id, personId: who.id, ilsExpr: x })} /></Comment>
+					<Comment text={comments.map[`trip:${a.id}:${who.id}:cur`]} onSave={(x) => saveComment(`trip:${a.id}:${who.id}:cur`, x)}><AmountInput col="trip-cur" label="{tr.currency}: {a.name}" value={f?.cur ?? null} expr={f?.curExpr ?? null} onCommit={(x) => act({ action: 'fact', articleId: a.id, personId: who.id, curExpr: x })} /></Comment>
 				{:else}
 					{#each detail.people as p (p.id)}<span class="r num">{r.paid[p.id] ? fmt(r.paid[p.id], i18n.locale) : ''}</span>{/each}
 				{/if}

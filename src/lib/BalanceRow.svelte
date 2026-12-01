@@ -3,6 +3,7 @@
 	import type { Row } from './balance.js';
 	import Money from './Money.svelte';
 	import MoneyInput from './MoneyInput.svelte';
+	import Comment from './Comment.svelte';
 	import { t } from './i18n.svelte.js';
 
 	/**
@@ -13,7 +14,7 @@
 		row: Row;
 		other?: string;
 		running?: boolean;
-		onEdit: (patch: { label?: string; expr?: string }) => Promise<string | null>;
+		onEdit: (patch: { label?: string; expr?: string; note?: string }) => Promise<string | null>;
 		onMore: () => void;
 	}
 	let { row, other = '', running = false, onEdit, onMore }: Props = $props();
@@ -23,13 +24,13 @@
 <li class="row" class:running class:mirror={row.mirror}>
 	{#if row.mirror}
 		<span class="label ro"><span class="txt">{l.label || '—'}</span><small class="tag">{t('line.from')} {other}</small></span>
-		<span class="amt ro"><Money value={row.value} sign tone /></span>
+		<Comment text={l.note} readonly><span class="amt ro"><Money value={row.value} sign tone /></span></Comment>
 	{:else}
 		<span class="lwrap">
 			<input class="label" value={l.label} placeholder={t('line.label')} aria-label={t('line.label')} onchange={(e) => onEdit({ label: e.currentTarget.value })} />
 			{#if l.transferTo !== null}<small class="tag">{t('line.to')} {other}</small>{/if}
 		</span>
-		<MoneyInput value={l.amount} expr={l.expr} label="{t('line.amount')}: {l.label}" col="balance" onCommit={(expr) => onEdit({ expr })} />
+		<Comment text={l.note} onSave={(note) => onEdit({ note })}><MoneyInput value={l.amount} expr={l.expr} label="{t('line.amount')}: {l.label}" col="balance" onCommit={(expr) => onEdit({ expr })} /></Comment>
 	{/if}
 	{#if running}<span class="run"><Money value={row.running} tone={row.running < 0} /></span>{/if}
 	{#if row.mirror}<span class="more"></span>{:else}<button class="more" aria-label="{t('line.more')}: {l.label}" onclick={onMore}><Ellipsis size={16} /></button>{/if}

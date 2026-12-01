@@ -6,6 +6,7 @@ import { InputError, listPeople, monthLines } from './budget.js';
 import { goalsTotal } from '../goals.js';
 import { DEFAULT_SPLIT, isSplit, type Split } from '../shared.js';
 import { listGoals } from './goals.js';
+import { moveCellComments } from './comments.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
@@ -196,6 +197,7 @@ export function mergeCategories(db: Database.Database, fromId: unknown, intoId: 
 		db.prepare('update goals set category_id = ? where category_id = ?').run(into.id, from.id);
 		db.prepare('update plan_items set category_id = ? where category_id = ?').run(into.id, from.id);
 		db.prepare('update categories set parent_id = ? where parent_id = ?').run(into.id, from.id);
+		moveCellComments(db, from.id, into.id);
 		if (from.shared && !into.shared) db.prepare('update categories set shared = 1 where id = ?').run(into.id);
 		db.prepare('delete from categories where id = ?').run(from.id);
 	})();

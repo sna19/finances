@@ -214,6 +214,17 @@ export const tagLinks = sqliteTable(
 	(t) => [primaryKey({ columns: [t.tagId, t.kind, t.refId] }), index('tag_links_ref').on(t.kind, t.refId)]
 );
 
+/**
+ * A comment on a number (2.12.2026, as a note on a cell of a spreadsheet): the key says which number it is —
+ * «cell:<category>:<person>:<month>:plan|fact», «trip:<article>:<person>:ils|cur», «trip:<article>:plan». A line of the
+ * balance, a planned payment and a future expense keep their comment in their own `note`.
+ */
+export const comments = sqliteTable('comments', {
+	key: text().primaryKey(),
+	text: text().notNull(),
+	updatedAt: now()
+});
+
 /** The family's own settings, key → value (JSON): how the shared expenses are split, and what comes later */
 export const settings = sqliteTable('settings', {
 	key: text().primaryKey(),

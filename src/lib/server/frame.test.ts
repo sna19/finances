@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { frameBalance, personFrame, STARTER } from '../frame.js';
 import { openDb } from './db.js';
+import { listComments, setComment } from './comments.js';
 import { addLine, InputError, listPeople } from './budget.js';
 import { copyPlan, getFrame, listCategories, mergeCategories, saveCategory, seedCategories, setCell } from './frame.js';
 
@@ -58,6 +59,21 @@ describe('categories', () => {
 		]);
 		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: food, personId: b.id, planExpr: '90', plan: 9000, factExpr: null, fact: null }]);
 		expect((db.prepare('select category_id as c from goals').get() as { c: number }).c).toBe(food);
+	});
+
+	it('a comment stands on a number by its key; an empty text removes it; it follows a merged category', () => {
+		const { db, a } = setup();
+		const food = saveCategory(db, { name: 'Еда' });
+		const twin = saveCategory(db, { name: 'Продукты' });
+		const key = (c: number) => `cell:${c}:${a.id}:${M}:fact`;
+		expect(setComment(db, key(twin), '  гости  ')).toBe('гости');
+		expect(setComment(db, key(food), 'праздник')).toBe('праздник');
+		expect(listComments(db)).toEqual({ [key(twin)]: 'гости', [key(food)]: 'праздник' });
+		expect(() => setComment(db, 'lines:1', 'x')).toThrow(InputError);
+		mergeCategories(db, twin, food);
+		expect(listComments(db)).toEqual({ [key(food)]: 'праздник\nгости' });
+		expect(setComment(db, key(food), '')).toBeNull();
+		expect(listComments(db)).toEqual({});
 	});
 
 	it('the usual tree to start from, in the language of the screen; only for a family without categories', () => {

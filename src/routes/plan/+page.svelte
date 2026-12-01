@@ -15,6 +15,7 @@
 	import MonthNav from '#lib/MonthNav.svelte';
 	import Money from '#lib/Money.svelte';
 	import MoneyInput from '#lib/MoneyInput.svelte';
+	import Comment from '#lib/Comment.svelte';
 	import { api, ui } from '#lib/ui.svelte.js';
 	import { isMonth } from '#lib/money.js';
 	import { planSort, planTotals, sharesOf, SORTS, type PlanItem, type Sort } from '#lib/plan.js';
@@ -292,7 +293,7 @@
 		<button class="more" aria-label="{t('plan.more')}: {i.name}" onclick={() => openMore(i)}><Ellipsis size={16} /></button>
 		<div class="pay">
 			{@render whoPick(i, true)}
-			<span class="amount"><MoneyInput value={i.amount} expr={i.amountExpr} label="{t('plan.amount')}: {i.name}" col="plan" onCommit={(text) => edit(i.id, { expr: text })} /></span>
+			<span class="amount"><Comment text={i.note} onSave={(x) => change(i.id, { note: x })}><MoneyInput value={i.amount} expr={i.amountExpr} label="{t('plan.amount')}: {i.name}" col="plan" onCommit={(text) => edit(i.id, { expr: text })} /></Comment></span>
 		</div>
 		<p class="facts">
 			{#if i.categoryId}<span>{pathOf(i.categoryId, cats)}</span>{/if}

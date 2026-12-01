@@ -5,6 +5,7 @@
 	import { tagSums, type Tag } from '#lib/tags.js';
 	import type { Category } from '#lib/frame.js';
 	import Money from '#lib/Money.svelte';
+	import Comment from '#lib/Comment.svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Check from '@lucide/svelte/icons/check';
 	import Repeat from '@lucide/svelte/icons/repeat';
@@ -139,7 +140,7 @@
 		<button class="goal" onclick={() => edit(g)}>
 			<span class="gtop">
 				<span class="gname">{#if g.kind === 'yearly'}<Repeat size={13} />{/if}{g.name}</span>
-				<b class="num">{fmt(g.amount, i18n.locale)}</b>
+				<Comment text={g.note} readonly><b class="num gsum">{fmt(g.amount, i18n.locale)}</b></Comment>
 			</span>
 			<span class="bar" aria-hidden="true"><i style:width="{pct}%"></i></span>
 			{#if g.categoryId || g.tags?.length || mode === 'group'}
@@ -272,6 +273,10 @@
 {/if}
 
 <style>
+	.gsum {
+		display: block;
+		padding-inline-end: 12px;
+	}
 	.tools {
 		display: flex;
 		align-items: center;

@@ -9,6 +9,8 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { foldStore } from '#lib/groups.js';
 	import Money from '#lib/Money.svelte';
+	import Comment from '#lib/Comment.svelte';
+	import { cellKey, comments, loadComments, saveComment } from '#lib/comments.svelte.js';
 	import { isShared, settle, sharedPaid, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
@@ -157,7 +159,10 @@
 			problem = (e as Error).message;
 		}
 	}
-	onMount(() => load());
+	onMount(() => {
+		load();
+		loadComments();
+	});
 
 	/** an action that answers with the whole frame again */
 	async function act(body: Record<string, unknown>) {
@@ -263,13 +268,15 @@
 						</div>
 					{/if}
 					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
+						{@const kp = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
+						{@const kf = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
 						<div class="grid row" class:archived={r.cat.archived}>
 							<span class="ncell">
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 							</span>
-							<AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} />
-							<AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} />
+							<Comment text={comments.map[kp]} onSave={(x) => saveComment(kp, x)}><AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment>
+							<Comment text={comments.map[kf]} onSave={(x) => saveComment(kf, x)}><AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment>
 							<span class="r num left {sign(r.left)}">{r.plan || r.fact ? fmt(r.left, i18n.locale, { sign: true }) : ''}</span>
 							<span class="r num run">{r.fact ? fmt(r.runningFact, i18n.locale) : ''}</span>
 							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
@@ -564,6 +571,15 @@
 	.blocks {
 		display: grid;
 		gap: 12px;
+	}
+	/* a block alone keeps the width it has beside another one: stretched over the whole screen, a category's name and
+	   its numbers stand too far apart to be read as one row (owner 2.12.2026) */
+	.blocks:not(.two) {
+		max-width: 600px;
+	}
+	.fam {
+		max-width: 600px;
+		box-sizing: border-box;
 	}
 	@media (min-width: 1000px) {
 		.blocks.two {
