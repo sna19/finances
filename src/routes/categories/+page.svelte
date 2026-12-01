@@ -284,6 +284,11 @@
 			return (e as Error).message;
 		}
 	}
+	/** a tag taken out of a category's breakdown: its sums of the people shown are emptied; a tag nothing carries any more is gone */
+	async function removePart(catId: number, tag: string, pids: number[]) {
+		draftParts[catId] = (draftParts[catId] ?? []).filter((x) => x.toLowerCase() !== tag.toLowerCase());
+		for (const pid of pids) if (partCell(catId, pid, tag)) problem = await setPart(pid, catId, tag, { planExpr: '', factExpr: '' });
+	}
 	function addPart(catId: number) {
 		const name = newPart.trim().replace(/^#/, '');
 		if (!name) return;
@@ -514,6 +519,7 @@
 						<div class="grid row" class:archived={r.cat.archived} class:off={off(r.cat) || manualOff(r.cat.id)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
 							<span class="ncell">
 								{@render lead(r.cat)}
+								{@render disc(r.cat)}
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
@@ -553,9 +559,16 @@
 	{/if}
 {/snippet}
 
+{#snippet disc(c: Category)}
+	{#if partsOf(c.id).length || openParts.includes(c.id)}
+		<button class="icon pchev" class:open={openParts.includes(c.id)} aria-expanded={openParts.includes(c.id)} aria-label="{t('cat.tagsplit')}: {c.name}" title={t('cat.tagsplit')} onclick={() => toggleParts(c.id)}><ChevronDown size={14} /></button>
+	{:else}
+		<span class="pchev"></span>
+	{/if}
+{/snippet}
+
 {#snippet marks(c: Category, personId: number | undefined)}
 	{#if manualOff(c.id)}<button class="ev offb" title={t('cat.off.on')} onclick={() => switchOff(c.id)}>{t('cat.off')}</button>{/if}
-	<button class="tg ptog" class:on={openParts.includes(c.id)} aria-expanded={openParts.includes(c.id)} title={t('cat.tagsplit')} aria-label="{t('cat.tagsplit')}: {c.name}" onclick={() => toggleParts(c.id)}>#{new Set(partsOf(c.id).map((x) => x.tagId)).size || ''}</button>
 	{#each tagsOf(c) as tg (tg)}<button class="tg" onclick={() => (onlyTag = onlyTag === tg ? null : tg)}>#{tagName(tg)}</button>{/each}
 	{#if cellsOf(c.id, personId).length}
 		{@const done = isPaid(c.id, personId)}
@@ -571,7 +584,7 @@
 				<span class="ncell ptag">#{tg}</span>
 				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'pc' : ''}><AmountInput quiet col="tp-{pid}" label="{t('frame.plan')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.plan ?? null} expr={partCell(c.id, pid, tg)?.planExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { planExpr: x })} /></span>{/each}
 				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'fc' : ''}><AmountInput col="tf-{pid}" label="{t('frame.fact')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.fact ?? null} expr={partCell(c.id, pid, tg)?.factExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { factExpr: x })} /></span>{/each}
-				{#if kind === 'bg'}<span class="r num tn">{fmt(pids.reduce((n, pid) => n + (partCell(c.id, pid, tg)?.[val] ?? 0), 0) || null, i18n.locale)}</span><span class="tw"></span><span></span>{:else}<span class="left"></span><span class="run"></span><span></span>{/if}
+				{#if kind === 'bg'}<span class="r num tn">{fmt(pids.reduce((n, pid) => n + (partCell(c.id, pid, tg)?.[val] ?? 0), 0) || null, i18n.locale)}</span><span class="tw"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{:else}<span class="left"></span><span class="run"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{/if}
 			</div>
 		{/each}
 		{#if names.length && pids.some((pid) => rest(c.id, pid, 'plan') || rest(c.id, pid, 'fact'))}
@@ -643,6 +656,7 @@
 						<div class="bg row" class:archived={r.cat.archived} class:off={off(r.cat) || manualOff(r.cat.id)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
 							<span class="ncell">
 								{@render lead(r.cat)}
+								{@render disc(r.cat)}
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
@@ -727,7 +741,7 @@
 				<HelpIcon topic="categories.tags" size={15} />
 				{#each usedTags as tg (tg.id)}
 					{@const sm = tagSum(tg.id)}
-					<button class:on={onlyTag === tg.id} onclick={() => (onlyTag = onlyTag === tg.id ? null : tg.id)}>#{tg.name} <Money value={sm.fact || sm.plan} cents="none" /></button>
+					<button class:on={onlyTag === tg.id} onclick={() => (onlyTag = onlyTag === tg.id ? null : tg.id)}>#{tg.name} {#if sm.fact}<Money value={sm.fact} cents="none" />{:else if sm.plan}<small>{t('frame.plan')}</small> <Money value={sm.plan} cents="none" />{/if}</button>
 				{/each}
 			</div>
 		{/if}
@@ -845,6 +859,7 @@
 		{/if}
 		<label class="check"><input type="checkbox" checked={shared(c)} disabled={byGroup(c)} onchange={(e) => change({ shared: e.currentTarget.checked })} /> {byGroup(c) ? t('cat.shared.byGroup') : t('cat.shared')}</label>
 		{#if !c.isGroup}
+			<button class="pill" onclick={() => (openParts.includes(c.id) || toggleParts(c.id), (more = null))}>{t('cat.tagsplit')}</button>
 			<label class="lbl" for="ctags">{t('plan.tagsLabel')}</label>
 			<input id="ctags" list="cattags" autocomplete="off" placeholder={t('plan.tagAdd')} value={tagsOf(c).map(tagName).join(' ')} onchange={(e) => change({ tags: e.currentTarget.value.split(/[\s,]+/).map((x) => x.replace(/^#/, '')).filter(Boolean) })} />
 			<datalist id="cattags">{#each data?.tags ?? [] as tg (tg.id)}<option value={tg.name}></option>{/each}</datalist>
@@ -955,14 +970,31 @@
 		background: none;
 		font-size: 13px;
 	}
-	.ptog {
-		min-width: 20px;
-		opacity: 0.75;
+	/* the arrow of a category that is broken down by tag; a row without a breakdown keeps the same place empty */
+	.pchev {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 18px;
+		min-width: 18px;
+		height: 28px;
+		padding: 0;
+		color: var(--muted);
 	}
-	.ptog.on {
-		background: var(--text);
-		color: var(--bg);
-		opacity: 1;
+	button.pchev :global(svg) {
+		transition: transform 0.15s;
+		transform: rotate(-90deg);
+	}
+	:global([dir='rtl']) button.pchev :global(svg) {
+		transform: rotate(90deg);
+	}
+	button.pchev.open :global(svg),
+	:global([dir='rtl']) button.pchev.open :global(svg) {
+		transform: none;
+	}
+	.strip small {
+		color: var(--muted);
 	}
 	.strip {
 		display: flex;
@@ -1762,5 +1794,11 @@
 		border-radius: 8px;
 		background: none;
 		cursor: pointer;
+	}
+	/* a tag's row on a narrow block: its name, the plan, the fact and the cross stand in one line */
+	@container (max-width: 470px) {
+		.prow > .left {
+			display: none;
+		}
 	}
 </style>

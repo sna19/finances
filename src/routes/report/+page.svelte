@@ -46,17 +46,17 @@
 		const from = span === 'all' ? '' : span === 'month' ? tagMonth || latest : addMonths(thisMonth(), span === 'year' ? -11 : -35);
 		const to = span === 'month' ? tagMonth || latest : '9999-12';
 		const people = data.people.filter((p) => ui.view === 'all' || p.id === ui.view);
-		const cells = data.tagCells.filter((c) => c.month >= from && c.month <= to && people.some((p) => p.id === c.personId) && c[value]);
+		const cells = data.tagCells.filter((c) => c.month >= from && c.month <= to && people.some((p) => p.id === c.personId) && c.fact);
 		return data.tags
 			.map((tg) => {
 				const mine = cells.filter((c) => c.tagId === tg.id);
 				const cats = new Map<number, number>();
-				for (const c of mine) cats.set(c.categoryId, (cats.get(c.categoryId) ?? 0) + (c[value] ?? 0));
+				for (const c of mine) cats.set(c.categoryId, (cats.get(c.categoryId) ?? 0) + (c.fact ?? 0));
 				return {
 					id: tg.id,
 					name: tg.name,
-					people: people.map((p) => mine.filter((c) => c.personId === p.id).reduce((n, c) => n + (c[value] ?? 0), 0)),
-					total: mine.reduce((n, c) => n + (c[value] ?? 0), 0),
+					people: people.map((p) => mine.filter((c) => c.personId === p.id).reduce((n, c) => n + (c.fact ?? 0), 0)),
+					total: mine.reduce((n, c) => n + (c.fact ?? 0), 0),
 					// by group, and inside a group by category: where under the tag the money went
 					groups: (() => {
 						const gs = new Map<number, { id: number; name: string; sum: number; cats: { id: number; name: string; sum: number }[] }>();
@@ -238,6 +238,7 @@
 			{@const people = data.people.filter((p) => ui.view === 'all' || p.id === ui.view)}
 			<section class="person tagsec" aria-label={t('report.tags')}>
 				<h2>{t('report.tags')} <HelpIcon topic="report.tags" /></h2>
+				<p class="note">{t('report.tags.fact')}</p>
 				<div class="spans">
 					<div class="seg small" role="radiogroup" aria-label={t('report.tags')}>
 						{#each ['month', 'year', 'y3', 'all'] as k (k)}<button role="radio" aria-checked={span === k} class:on={span === k} onclick={() => (span = k as typeof span)}>{t(`span.${k}` as Key)}</button>{/each}
