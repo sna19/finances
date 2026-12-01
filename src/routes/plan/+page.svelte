@@ -298,7 +298,7 @@
 		<p class="facts">
 			{#if i.categoryId}<span>{pathOf(i.categoryId, cats)}</span>{/if}
 			{#if i.day}<span class="num">{String(i.day).padStart(2, '0')}.{month.slice(5)}</span>{/if}
-			{#if i.repeat}<span class="ic" title={t('plan.repeat')}><Repeat size={12} /></span>{/if}
+			{#if i.repeat}<span class="ic" title={t(`every.${i.every}` as Key)}><Repeat size={12} />{#if i.every > 1}&nbsp;1/{i.every}{/if}</span>{/if}
 			{#if i.goalId}<span class="ic" title={t('plan.fromGoals')}><PiggyBank size={12} /></span>{/if}
 			{#each i.tags as tg (tg)}<button class="tag" onclick={() => (only = only === tg ? 'all' : tg)}>#{tagName(tg)}</button>{/each}
 			{#if (i.who === 'split' || i.who === 'parts') && i.amount}
@@ -372,7 +372,7 @@
 	{#if data.goals.length || data.repeat}
 		<div class="bring">
 			<span class="muted small">{t('plan.bring')} <HelpIcon topic="plan.bring" size={16} /></span>
-			{#if data.repeat}<button onclick={takeRepeat}><Repeat size={14} /> {t('plan.repeatFrom')} {monthName(data.repeat.month)} · {data.repeat.items.length}</button>{/if}
+			{#if data.repeat}<button onclick={takeRepeat}><Repeat size={14} /> {t('plan.repeatFrom')} {data.repeat.items.length}</button>{/if}
 			{#each data.goals as g (g.goalId)}
 				<button style:--c={tint(person(g.personId))} onclick={() => add(g.goalId)}><span class="dot"></span>{g.name} · <Money value={g.amount} cents="auto" /></button>
 			{/each}
@@ -447,7 +447,12 @@
 		</div>
 		<div class="two">
 			<label><span class="lbl">{t('plan.day')}</span><input class="num" inputmode="numeric" value={i.day ?? ''} placeholder="—" onchange={(e) => change(i.id, { day: e.currentTarget.value.trim() })} /></label>
-			<label class="checkline"><input type="checkbox" checked={i.repeat} onchange={(e) => change(i.id, { repeat: e.currentTarget.checked })} /> {t('plan.repeat')}</label>
+			<label><span class="lbl">{t('plan.repeat')}</span>
+				<select value={i.repeat ? i.every : 0} onchange={(e) => { const n = Number(e.currentTarget.value); change(i.id, n ? { repeat: true, every: n } : { repeat: false }); }}>
+					<option value={0}>{t('plan.repeat.no')}</option>
+					{#each [1, 2, 3, 4, 6, 12] as n (n)}<option value={n}>{t(`every.${n}` as Key)}</option>{/each}
+				</select>
+			</label>
 		</div>
 		<label class="lbl" for="pnote">{t('line.note')}</label>
 		<textarea id="pnote" rows="2" bind:value={note} onchange={() => change(i.id, { note })}></textarea>
@@ -1058,13 +1063,6 @@
 		margin: 6px 0 0;
 		font-size: 13px;
 		color: var(--muted);
-	}
-	.two .checkline {
-		flex-direction: row;
-		align-items: center;
-		gap: 8px;
-		min-height: 42px;
-		font-size: 14px;
 	}
 	.danger {
 		display: inline-flex;

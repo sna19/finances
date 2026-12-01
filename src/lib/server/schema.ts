@@ -89,6 +89,10 @@ export const categories = sqliteTable(
 		name: text().notNull(),
 		/** an expense of the family, not of the person alone (stage 5); on a group — all of its categories */
 		shared: integer({ mode: 'boolean' }).notNull().default(false),
+		/** how often it is paid, in months: 1 — every month; 2, 3, 4, 6, 12 — once in so many, counted from `anchor` */
+		every: integer().notNull().default(1),
+		/** YYYY-MM: a month in which it is paid */
+		anchor: text(),
 		sortOrder: integer().notNull().default(0),
 		archivedAt: text(),
 		createdAt: now()
@@ -175,8 +179,10 @@ export const planItems = sqliteTable(
 		/** the day of the month it falls on, when known */
 		day: integer(),
 		done: integer({ mode: 'boolean' }).notNull().default(false),
-		/** stands in every month: the next month can take it over */
+		/** repeats: the month it falls in next can take it over */
 		repeat: integer({ mode: 'boolean' }).notNull().default(false),
+		/** a repeating one: once in so many months (1 — every month) */
+		every: integer().notNull().default(1),
 		/** the future expense (goals) it was taken from */
 		goalId: integer(),
 		/** who = parts: the part `personId` takes of it, typed as amounts are; the other takes the rest */

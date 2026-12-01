@@ -10,8 +10,34 @@ export interface Category {
 	name: string;
 	/** the family's expense (stage 5); on a group — all of its categories */
 	shared: boolean;
+	/** paid once in so many months (1 — every month), counted from `anchor` (YYYY-MM) */
+	every: number;
+	anchor: string | null;
 	sortOrder: number;
 	archived: boolean;
+}
+
+/** How often a thing may be paid, in months */
+export const EVERY = [1, 2, 3, 4, 6, 12] as const;
+const between = (from: string, to: string) => (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5)) - Number(from.slice(5));
+
+/**
+ * Whether a category is paid in a month (owner 2.12.2026: «некоторые расходы не ежемесячные, а раз в два месяца, а то
+ * и в четыре, а то и в год; эти расходы нужно как-то отключать»): a monthly one — always; one paid once in N months — in
+ * its anchor month and every N-th month from it, back and forth.
+ */
+export function dueIn(c: Pick<Category, 'every' | 'anchor'>, month: string): boolean {
+	if (c.every <= 1 || !c.anchor) return true;
+	return ((between(c.anchor, month) % c.every) + c.every) % c.every === 0;
+}
+/** The first month, this one or later, in which it is paid */
+export function nextDueMonth(c: Pick<Category, 'every' | 'anchor'>, month: string): string {
+	let m = month;
+	for (let i = 0; i < 12 && !dueIn(c, m); i++) {
+		const [y, mo] = m.split('-').map(Number);
+		m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+	}
+	return m;
 }
 export interface Cell {
 	categoryId: number;

@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { personBalance } from '../balance.js';
-import { STARTER, type Category, type Cell } from '../frame.js';
+import { dueIn, EVERY, STARTER, type Category, type Cell } from '../frame.js';
 import { evalAmount, isMonth } from '../money.js';
 import { InputError, listPeople, monthLines } from './budget.js';
 import { goalsTotal } from '../goals.js';
@@ -10,7 +10,7 @@ import { moveCellComments } from './comments.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
-const CAT = `select id, parent_id as parentId, is_group as isGroup, name, shared, sort_order as sortOrder, archived_at as archivedAt from categories`;
+const CAT = `select id, parent_id as parentId, is_group as isGroup, name, shared, every, anchor, sort_order as sortOrder, archived_at as archivedAt from categories`;
 type Raw = Omit<Category, 'isGroup' | 'archived' | 'shared'> & { isGroup: number; shared: number; archivedAt: string | null };
 const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGroup, shared: !!r.shared, archived: archivedAt !== null });
 
@@ -107,13 +107,23 @@ export function copyPlan(db: Database.Database, month: string, personId?: number
 	const rows = db
 		.prepare(
 			`select m.category_id as id, m.person_id as pid, m.plan_expr as planExpr, m.plan from category_months m join categories c on c.id = m.category_id
-			  where m.month = ? and m.plan is not null and c.archived_at is null ${personId ? 'and m.person_id = ?' : ''}`
+			  where m.month = ? and m.plan is not null and c.archived_at is null and c.every <= 1 ${personId ? 'and m.person_id = ?' : ''}`
 		)
 		.all(...(personId ? [src, personId] : [src])) as { id: number; pid: number; planExpr: string | null; plan: number }[];
 	const put = db.prepare(
 		`insert into category_months (category_id, person_id, month, plan_expr, plan) values (?, ?, ?, ?, ?)
 		 on conflict (category_id, person_id, month) do update set plan_expr = excluded.plan_expr, plan = excluded.plan where category_months.plan is null`
 	);
+	// what is paid once in several months: only in a month it falls in, from the last time each person planned it
+	const earlier = db.prepare(`select person_id as pid, plan_expr as planExpr, plan from category_months where category_id = ? and month < ? and plan is not null ${personId ? 'and person_id = ?' : ''} order by month desc`);
+	for (const c of listCategories(db).filter((x) => !x.archived && !x.isGroup && x.every > 1 && dueIn(x, month))) {
+		const seen = new Set<number>();
+		for (const r of earlier.all(...(personId ? [c.id, month, personId] : [c.id, month])) as { pid: number; planExpr: string | null; plan: number }[]) {
+			if (seen.has(r.pid)) continue;
+			seen.add(r.pid);
+			rows.push({ id: c.id, ...r });
+		}
+	}
 	let n = 0;
 	db.transaction(() => {
 		for (const r of rows) n += put.run(r.id, r.pid, month, r.planExpr, r.plan).changes;
@@ -159,6 +169,13 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 		}
 	}
 	if (b.shared !== undefined) db.prepare('update categories set shared = ? where id = ?').run(b.shared ? 1 : 0, c.id);
+	if (b.every !== undefined) {
+		if (c.isGroup || !(EVERY as readonly number[]).includes(b.every as number)) throw new InputError('Как часто: каждый месяц или раз в 2, 3, 4, 6, 12 месяцев');
+		// counted from the month given (the one looked at), or from the one it already had
+		const anchor = isMonth(b.anchor) ? b.anchor : c.anchor;
+		if ((b.every as number) > 1 && !anchor) throw new InputError('Нужен месяц, в котором расход платится');
+		db.prepare('update categories set every = ?, anchor = ? where id = ?').run(b.every, (b.every as number) > 1 ? anchor : null, c.id);
+	} else if (b.anchor !== undefined && isMonth(b.anchor) && c.every > 1) db.prepare('update categories set anchor = ? where id = ?').run(b.anchor, c.id);
 	if (b.archived !== undefined) {
 		const at = b.archived ? new Date().toISOString() : null;
 		// a group goes to the archive with what stands in it; numbers already entered stay in their months

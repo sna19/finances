@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frameBalance, personFrame, STARTER } from '../frame.js';
+import { dueIn, frameBalance, nextDueMonth, personFrame, STARTER } from '../frame.js';
 import { openDb } from './db.js';
 import { listComments, setComment } from './comments.js';
 import { addLine, InputError, listPeople } from './budget.js';
@@ -138,6 +138,29 @@ describe('the frame of a month', () => {
 		// emptied: the row goes
 		setCell(db, { personId: a.id, month: M, categoryId: gifts, factExpr: '' });
 		expect(getFrame(db, M).cells.map((c) => c.categoryId).sort()).toEqual([fuel, park].sort());
+	});
+
+	it('paid once in several months: off between its months; the plan comes from the last time, only when it is due', () => {
+		const { db, a } = setup();
+		const water = saveCategory(db, { name: 'Вода' });
+		const food = saveCategory(db, { name: 'Еда' });
+		saveCategory(db, { id: water, every: 2, anchor: M });
+		const c = listCategories(db).find((x) => x.id === water)!;
+		expect([M, '2026-11', '2026-12', '2026-08', '2027-02'].map((m) => dueIn(c, m))).toEqual([true, false, true, true, true]);
+		expect(nextDueMonth(c, '2026-11')).toBe('2026-12');
+		expect(dueIn({ every: 12, anchor: '2026-03' }, '2027-03')).toBe(true);
+		expect(dueIn({ every: 12, anchor: '2026-03' }, '2026-10')).toBe(false);
+		setCell(db, { personId: a.id, month: M, categoryId: water, planExpr: '400' });
+		setCell(db, { personId: a.id, month: M, categoryId: food, planExpr: '3000' });
+		// November: the monthly one comes, the two-monthly one is off
+		expect(copyPlan(db, '2026-11')).toBe(1);
+		expect(getFrame(db, '2026-11').cells.map((x) => x.categoryId)).toEqual([food]);
+		// December: it is due again and takes October's plan, though November had none
+		expect(copyPlan(db, '2026-12')).toBe(2);
+		expect(getFrame(db, '2026-12').cells.find((x) => x.categoryId === water)).toMatchObject({ plan: 40000, planExpr: '400' });
+		expect(() => saveCategory(db, { id: water, every: 5 })).toThrow(InputError);
+		saveCategory(db, { id: water, every: 1 });
+		expect(listCategories(db).find((x) => x.id === water)).toMatchObject({ every: 1, anchor: null });
 	});
 
 	it('a new month takes the plan of the last one, not the fact; an archived category keeps its old months', () => {

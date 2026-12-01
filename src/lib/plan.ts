@@ -21,6 +21,8 @@ export interface PlanItem {
 	day: number | null;
 	done: boolean;
 	repeat: boolean;
+	/** a repeating one: once in so many months (1 — every month) */
+	every: number;
 	goalId: number | null;
 	note: string | null;
 	sortOrder: number;

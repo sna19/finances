@@ -18,10 +18,10 @@
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
-	import { frameBalance, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame } from '#lib/frame.js';
+	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame } from '#lib/frame.js';
 	import { fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
-	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
+	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
 
 	/**
@@ -93,6 +93,9 @@
 		)
 	);
 	const person = (id: number) => data?.people.find((p) => p.id === id);
+	// paid once in several months: outside its months the row is switched off — dimmed, with the month it comes next
+	const off = (c: Category) => !dueIn(c, ui.month);
+	const shortMonth = (m: string) => new Intl.DateTimeFormat(i18n.locale, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1)));
 	// the tree is one for both: the row of groups shows each once and leads to the first block on the screen
 	const jumpGroups = $derived((shown[0]?.groups ?? []).filter((g) => g.group).map((g) => ({ id: g.group!.id, name: g.group!.name })));
 	/**
@@ -357,11 +360,12 @@
 					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
 						{@const kp = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
 						{@const kf = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
-						<div class="grid row" class:archived={r.cat.archived} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
+						<div class="grid row" class:archived={r.cat.archived} class:off={off(r.cat)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
 							<span class="ncell">
 								{@render lead(r.cat)}
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
 							</span>
 							<Comment text={comments.map[kp]} onSave={(x) => saveComment(kp, x)}><AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment>
 							<Comment text={comments.map[kf]} onSave={(x) => saveComment(kf, x)}><AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment>
@@ -442,11 +446,12 @@
 					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.cells.some((c) => c && (c.plan || c.fact || c.cell)))) as r (r.cat.id)}
 						{@const plans = r.cells.map((c) => c?.plan ?? 0)}
 						{@const facts = r.cells.map((c) => c?.fact ?? 0)}
-						<div class="bg row" class:archived={r.cat.archived} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
+						<div class="bg row" class:archived={r.cat.archived} class:off={off(r.cat)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
 							<span class="ncell">
 								{@render lead(r.cat)}
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
 							</span>
 							{#each frames as f, i (f.personId)}
 								{@const k = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
@@ -591,6 +596,17 @@
 			</select>
 		{/if}
 		<label class="check"><input type="checkbox" checked={shared(c)} disabled={byGroup(c)} onchange={(e) => change({ shared: e.currentTarget.checked })} /> {byGroup(c) ? t('cat.shared.byGroup') : t('cat.shared')}</label>
+		{#if !c.isGroup}
+			<label class="lbl" for="cevery">{t('cat.every')} <HelpIcon topic="categories.every" size={15} /></label>
+			<select id="cevery" value={c.every} onchange={(e) => change({ every: Number(e.currentTarget.value), anchor: ui.month })}>
+				{#each EVERY as n (n)}<option value={n}>{t(`every.${n}` as Key)}</option>{/each}
+			</select>
+			{#if c.every > 1}
+				<p class="note">
+					{#if dueIn(c, ui.month)}{t('cat.every.due')} {monthName(ui.month)}.{:else}{t('cat.every.next')} {monthName(nextDueMonth(c, ui.month))}. <button class="lnk" onclick={() => change({ anchor: ui.month })}>{t('cat.every.here')} {monthName(ui.month)}</button>{/if}
+				</p>
+			{/if}
+		{/if}
 		{#if twins.length}
 			<label class="lbl" for="cmerge">{t('cat.merge')} <HelpIcon topic="categories.merge" size={15} /></label>
 			<div class="mergerow">
@@ -612,6 +628,19 @@
 {/if}
 
 <style>
+	/* paid once in several months and not in this one: switched off — pale, with the month it comes next */
+	.row.off {
+		opacity: 0.5;
+	}
+	.ev {
+		flex: none;
+		padding: 0 6px;
+		border-radius: 999px;
+		background: var(--surface-2);
+		color: var(--muted);
+		font-size: 11px;
+		white-space: nowrap;
+	}
 	.toolsrow {
 		flex-wrap: wrap;
 	}

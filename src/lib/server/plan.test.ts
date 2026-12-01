@@ -5,7 +5,7 @@ import { openDb } from './db.js';
 import { saveGoal } from './goals.js';
 import { addItem, deleteItem, editItem, getPlan, orderItems, setGroupOrder, takeRepeating } from './plan.js';
 
-const it0 = (over: Partial<PlanItem>): PlanItem => ({ id: 1, month: '2026-12', name: 'x', amountExpr: null, amount: 0, who: 'split', personId: null, shareExpr: null, share: null, categoryId: null, tags: [], day: null, done: false, repeat: false, goalId: null, note: null, sortOrder: 1, ...over });
+const it0 = (over: Partial<PlanItem>): PlanItem => ({ id: 1, month: '2026-12', name: 'x', amountExpr: null, amount: 0, who: 'split', personId: null, shareExpr: null, share: null, categoryId: null, tags: [], day: null, done: false, repeat: false, every: 1, goalId: null, note: null, sortOrder: 1, ...over });
 
 describe('a planned payment and who pays it', () => {
 	it('halves between the two, the odd agora to the first; one person — all of it', () => {
@@ -137,6 +137,19 @@ describe('the planner on the server', () => {
 		expect(x.tags).toHaveLength(1);
 		expect(() => addItem(db, { month: '2027-03', name: 'x', expr: '1', categoryId: 999 })).toThrow(InputError);
 		expect(editItem(db, x.id, { categoryId: null }).categoryId).toBeNull();
+	});
+	it('a payment once in several months is offered only in its months', () => {
+		const { db } = setup();
+		const x = addItem(db, { month: '2026-10', name: 'Вода', expr: '400' });
+		editItem(db, x.id, { repeat: true, every: 2 });
+		const y = addItem(db, { month: '2026-10', name: 'Интернет', expr: '100' });
+		editItem(db, y.id, { repeat: true });
+		expect(() => editItem(db, x.id, { every: 5 })).toThrow(InputError);
+		// November: only the monthly one
+		expect(takeRepeating(db, '2026-11').map((i) => i.name)).toEqual(['Интернет']);
+		// December: the monthly one from November, the two-monthly one from October
+		expect(takeRepeating(db, '2026-12').map((i) => [i.name, i.every]).sort()).toEqual([['Вода', 2], ['Интернет', 1]]);
+		expect(getPlan(db, '2027-01').repeat?.items.map((i) => i.name)).toEqual(['Интернет']);
 	});
 	it('a drag is kept: the rows of a month in their order, the groups in theirs', () => {
 		const { db } = setup();
