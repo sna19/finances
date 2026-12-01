@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { frameBalance, personFrame, STARTER } from '../frame.js';
 import { openDb } from './db.js';
 import { addLine, InputError, listPeople } from './budget.js';
-import { copyPlan, getFrame, listCategories, saveCategory, seedCategories, setCell } from './frame.js';
+import { copyPlan, getFrame, listCategories, mergeCategories, saveCategory, seedCategories, setCell } from './frame.js';
 
 function setup() {
 	const { sqlite: db } = openDb(':memory:');
@@ -12,46 +12,73 @@ function setup() {
 const M = '2026-10';
 
 describe('categories', () => {
-	it('each person has a tree of their own: groups with categories, and categories outside groups', () => {
+	it('one tree for the family: groups with categories, and categories outside groups; each person\'s numbers are their own', () => {
 		const { db, a, b } = setup();
-		const car = saveCategory(db, { personId: a.id, isGroup: true, name: 'Машина' });
-		const fuel = saveCategory(db, { personId: a.id, parentId: car, name: 'Топливо' });
-		const park = saveCategory(db, { personId: a.id, parentId: car, name: 'Парковка' });
-		const food = saveCategory(db, { personId: b.id, name: 'Еда' });
-		expect(() => saveCategory(db, { personId: b.id, parentId: car, name: 'Чужая группа' })).toThrow(InputError);
-		expect(() => saveCategory(db, { personId: a.id, name: ' ' })).toThrow(InputError);
-		expect(() => setCell(db, { month: M, categoryId: car, planExpr: '100' })).toThrow(InputError);
+		const car = saveCategory(db, { isGroup: true, name: 'Машина' });
+		const fuel = saveCategory(db, { parentId: car, name: 'Топливо' });
+		const park = saveCategory(db, { parentId: car, name: 'Парковка' });
+		const food = saveCategory(db, { name: 'Еда' });
+		expect(() => saveCategory(db, { parentId: fuel, name: 'В категорию' })).toThrow(InputError);
+		expect(() => saveCategory(db, { parentId: car, isGroup: true, name: 'Группа в группе' })).toThrow(InputError);
+		expect(() => saveCategory(db, { name: ' ' })).toThrow(InputError);
+		expect(() => setCell(db, { personId: a.id, month: M, categoryId: car, planExpr: '100' })).toThrow(InputError);
+		expect(() => setCell(db, { month: M, categoryId: fuel, planExpr: '100' })).toThrow(InputError);
 		saveCategory(db, { id: park, move: 'up' });
-		const fa = personFrame(a.id, listCategories(db), []);
-		expect(fa.groups.map((g) => [g.group?.name, g.rows.map((r) => r.cat.name)])).toEqual([['Машина', ['Парковка', 'Топливо']]]);
-		expect(personFrame(b.id, listCategories(db), []).groups.map((g) => [g.group, g.rows.map((r) => r.cat.id)])).toEqual([[null, [food]]]);
+		// both see the same tree
+		for (const p of [a, b]) expect(personFrame(p.id, listCategories(db), []).groups.map((g) => [g.group?.name ?? null, g.rows.map((r) => r.cat.name)])).toEqual([['Машина', ['Парковка', 'Топливо']], [null, ['Еда']]]);
+		// and each keeps their own numbers in it
+		setCell(db, { personId: a.id, month: M, categoryId: fuel, factExpr: '300' });
+		setCell(db, { personId: b.id, month: M, categoryId: fuel, factExpr: '120' });
+		const cells = getFrame(db, M).cells;
+		expect(personFrame(a.id, listCategories(db), cells).fact).toBe(30000);
+		expect(personFrame(b.id, listCategories(db), cells).fact).toBe(12000);
 		// moved out of the group, it stands alone after it
 		saveCategory(db, { id: fuel, parentId: null });
 		expect(personFrame(a.id, listCategories(db), []).groups.map((g) => g.group?.name ?? null)).toEqual(['Машина', null]);
+		expect(food).toBeGreaterThan(0);
 	});
 
-	it('the usual tree to start from, in the language of the screen; only for someone without categories', () => {
+	it('two categories become one: everybody\'s numbers add up month by month, what pointed at one points at the other', () => {
 		const { db, a, b } = setup();
-		expect(seedCategories(db, a.id, 'ru')).toBe(STARTER.reduce((n, g) => n + g.items.length, 0));
-		seedCategories(db, b.id, 'he');
-		const all = listCategories(db);
-		expect(all.find((c) => c.personId === a.id && c.isGroup)!.name).toBe('Дом');
-		expect(all.find((c) => c.personId === b.id && c.isGroup)!.name).toBe('משק בית');
-		expect(() => seedCategories(db, a.id, 'ru')).toThrow(InputError);
+		const food = saveCategory(db, { name: 'Еда' });
+		const twin = saveCategory(db, { name: 'Продукты' });
+		const group = saveCategory(db, { isGroup: true, name: 'Дом' });
+		setCell(db, { personId: a.id, month: M, categoryId: food, planExpr: '1000', factExpr: '300+200' });
+		setCell(db, { personId: a.id, month: M, categoryId: twin, factExpr: '150' });
+		setCell(db, { personId: b.id, month: M, categoryId: twin, factExpr: '80' });
+		setCell(db, { personId: b.id, month: '2026-11', categoryId: twin, planExpr: '90' });
+		db.prepare(`insert into goals (person_id, name, kind, due, amount, category_id) values (?, 'x', 'yearly', '02', 100, ?)`).run(a.id, twin);
+		expect(() => mergeCategories(db, twin, twin)).toThrow(InputError);
+		expect(() => mergeCategories(db, twin, group)).toThrow(InputError);
+		expect(mergeCategories(db, twin, food)).toBe(food);
+		expect(listCategories(db).map((c) => c.name)).toEqual(['Еда', 'Дом']);
+		expect(getFrame(db, M).cells.sort((x, y) => x.personId - y.personId)).toEqual([
+			{ categoryId: food, personId: a.id, planExpr: '1000', plan: 100000, factExpr: '300+200+150', fact: 65000 },
+			{ categoryId: food, personId: b.id, planExpr: null, plan: null, factExpr: '80', fact: 8000 }
+		]);
+		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: food, personId: b.id, planExpr: '90', plan: 9000, factExpr: null, fact: null }]);
+		expect((db.prepare('select category_id as c from goals').get() as { c: number }).c).toBe(food);
+	});
+
+	it('the usual tree to start from, in the language of the screen; only for a family without categories', () => {
+		const { db } = setup();
+		expect(seedCategories(db, 'he')).toBe(STARTER.reduce((n, g) => n + g.items.length, 0));
+		expect(listCategories(db).find((c) => c.isGroup)!.name).toBe('משק בית');
+		expect(() => seedCategories(db, 'ru')).toThrow(InputError);
 	});
 });
 
 describe('the frame of a month', () => {
 	it('plan and fact as typed sums; what is left, the running fact, group and person totals', () => {
 		const { db, a } = setup();
-		const car = saveCategory(db, { personId: a.id, isGroup: true, name: 'Машина' });
-		const fuel = saveCategory(db, { personId: a.id, parentId: car, name: 'Топливо' });
-		const park = saveCategory(db, { personId: a.id, parentId: car, name: 'Парковка' });
-		const gifts = saveCategory(db, { personId: a.id, name: 'Подарки' });
-		setCell(db, { month: M, categoryId: fuel, planExpr: '700', factExpr: '330+300' });
-		setCell(db, { month: M, categoryId: park, planExpr: '100', factExpr: '57.5+141.71' });
-		setCell(db, { month: M, categoryId: gifts, factExpr: '200' });
-		expect(() => setCell(db, { month: M, categoryId: fuel, factExpr: 'abc' })).toThrow(InputError);
+		const car = saveCategory(db, { isGroup: true, name: 'Машина' });
+		const fuel = saveCategory(db, { parentId: car, name: 'Топливо' });
+		const park = saveCategory(db, { parentId: car, name: 'Парковка' });
+		const gifts = saveCategory(db, { name: 'Подарки' });
+		setCell(db, { personId: a.id, month: M, categoryId: fuel, planExpr: '700', factExpr: '330+300' });
+		setCell(db, { personId: a.id, month: M, categoryId: park, planExpr: '100', factExpr: '57.5+141.71' });
+		setCell(db, { personId: a.id, month: M, categoryId: gifts, factExpr: '200' });
+		expect(() => setCell(db, { personId: a.id, month: M, categoryId: fuel, factExpr: 'abc' })).toThrow(InputError);
 		const f = personFrame(a.id, listCategories(db), getFrame(db, M).cells);
 		expect(f.groups[0]).toMatchObject({ plan: 80000, fact: 82921 });
 		expect(f.groups[0].rows.map((r) => [r.cat.name, r.plan, r.fact, r.left, r.runningFact])).toEqual([['Топливо', 70000, 63000, 7000, 63000], ['Парковка', 10000, 19921, -9921, 82921]]);
@@ -63,22 +90,22 @@ describe('the frame of a month', () => {
 		expect(money).toEqual({ personId: a.id, income: 100000, received: 0, charged: 110000, settled: 0, future: 0 });
 		expect(frameBalance(f, money.income, money.charged)).toEqual({ income: 100000, plan: 80000, free: 20000, fact: 102921, left: -22921, charged: 110000, unsorted: 7079 });
 		// emptied: the row goes
-		setCell(db, { month: M, categoryId: gifts, factExpr: '' });
+		setCell(db, { personId: a.id, month: M, categoryId: gifts, factExpr: '' });
 		expect(getFrame(db, M).cells.map((c) => c.categoryId).sort()).toEqual([fuel, park].sort());
 	});
 
 	it('a new month takes the plan of the last one, not the fact; an archived category keeps its old months', () => {
 		const { db, a } = setup();
-		const fuel = saveCategory(db, { personId: a.id, name: 'Топливо' });
-		const old = saveCategory(db, { personId: a.id, name: 'Старая' });
-		setCell(db, { month: M, categoryId: fuel, planExpr: '600+100', factExpr: '650' });
-		setCell(db, { month: M, categoryId: old, planExpr: '50', factExpr: '40' });
+		const fuel = saveCategory(db, { name: 'Топливо' });
+		const old = saveCategory(db, { name: 'Старая' });
+		setCell(db, { personId: a.id, month: M, categoryId: fuel, planExpr: '600+100', factExpr: '650' });
+		setCell(db, { personId: a.id, month: M, categoryId: old, planExpr: '50', factExpr: '40' });
 		saveCategory(db, { id: old, archived: true });
 		expect(getFrame(db, '2026-11')).toMatchObject({ source: M, cells: [] });
 		expect(copyPlan(db, '2026-11')).toBe(1);
-		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: fuel, planExpr: '600+100', plan: 70000, factExpr: null, fact: null }]);
+		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: fuel, personId: a.id, planExpr: '600+100', plan: 70000, factExpr: null, fact: null }]);
 		// a plan already typed this month is not overwritten
-		setCell(db, { month: '2026-11', categoryId: fuel, planExpr: '900' });
+		setCell(db, { personId: a.id, month: '2026-11', categoryId: fuel, planExpr: '900' });
 		expect(copyPlan(db, '2026-11')).toBe(0);
 		const cats = listCategories(db);
 		expect(personFrame(a.id, cats, getFrame(db, M).cells).groups[0].rows.map((r) => r.cat.name)).toEqual(['Топливо', 'Старая']);

@@ -147,9 +147,7 @@
 			if (d.over !== null) {
 				// into the other group: under its own category of that name (the same person's tree first), at its end
 				const me = data.items.find((i) => i.id === d.id)!;
-				const tops = cats.filter((c) => c.parentId === null && c.name.trim().toLowerCase() === d.over);
-				const mine = cats.find((c) => c.id === me.categoryId)?.personId;
-				const categoryId = d.over === NO_GROUP ? null : ((tops.find((c) => c.personId === mine) ?? tops[0])?.id ?? null);
+				const categoryId = d.over === NO_GROUP ? null : (cats.find((c) => c.parentId === null && c.name.trim().toLowerCase() === d.over)?.id ?? null);
 				data.items = [...data.items.filter((i) => i.id !== me.id), { ...me, categoryId }];
 				await api('/api/plan', { action: 'edit', id: me.id, categoryId });
 			}
@@ -163,14 +161,8 @@
 	const person = (id: number | null) => data?.people.find((p) => p.id === id);
 	const tint = (p: Person | undefined) => (p ? colorOf(p.color)[ui.dark ? 'dark' : 'light'] : 'var(--muted)');
 	const tagName = (id: number) => data?.tags.find((x) => x.id === id)?.name ?? '';
-	/** the categories as a choice: each person's tree, a group and what stands in it */
-	const tree = $derived(
-		(data?.people ?? []).map((p) => {
-			const mine = cats.filter((c) => c.personId === p.id);
-			const top = mine.filter((c) => c.parentId === null);
-			return { person: p, options: top.flatMap((g) => [{ id: g.id, label: g.name }, ...mine.filter((c) => c.parentId === g.id).map((c) => ({ id: c.id, label: `   ${c.name}` }))]) };
-		})
-	);
+	/** the family's categories as a choice: a group and what stands in it */
+	const tree = $derived(cats.filter((c) => c.parentId === null).flatMap((g) => [{ id: g.id, label: g.name }, ...cats.filter((c) => c.parentId === g.id).map((c) => ({ id: c.id, label: `   ${c.name}` }))]));
 
 	async function load(m = month) {
 		try {
@@ -287,9 +279,7 @@
 {#snippet catSelect(value: number | '' | null, onPick: (v: number | null) => void, id: string)}
 	<select {id} value={value ?? ''} aria-label={t('plan.group')} onchange={(e) => onPick(e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
 		<option value="">{t('plan.nogroup')}</option>
-		{#each tree as tr (tr.person.id)}
-			{#if tr.options.length}<optgroup label={tr.person.name}>{#each tr.options as o (o.id)}<option value={o.id}>{o.label}</option>{/each}</optgroup>{/if}
-		{/each}
+		{#each tree as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
 	</select>
 {/snippet}
 

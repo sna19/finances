@@ -6,6 +6,7 @@ import type { Category } from './frame.js';
  */
 export interface MonthCell {
 	categoryId: number;
+	personId: number;
 	month: string;
 	plan: number | null;
 	fact: number | null;
@@ -26,7 +27,7 @@ export interface ReportRow {
 	average: number;
 }
 export interface PersonReport {
-	personId: number;
+	personId: number | null;
 	rows: ReportRow[];
 	totals: number[];
 	total: number;
@@ -39,10 +40,12 @@ export function reportMonths(cells: MonthCell[], last: number | null, value: Rep
 	return last ? all.slice(-last) : all;
 }
 
-export function personReport(personId: number, cats: Category[], cells: MonthCell[], months: string[], value: ReportValue): PersonReport {
+export function personReport(personId: number | null, cats: Category[], cells: MonthCell[], months: string[], value: ReportValue): PersonReport {
 	const col = new Map(months.map((m, i) => [m, i]));
 	const by = new Map<number, (number | null)[]>();
 	for (const c of cells) {
+		// null — the family: everybody's numbers of a category together
+		if (personId !== null && c.personId !== personId) continue;
 		const i = col.get(c.month);
 		const v = c[value];
 		if (i === undefined || !v) continue;
@@ -51,7 +54,7 @@ export function personReport(personId: number, cats: Category[], cells: MonthCel
 		by.set(c.categoryId, row);
 	}
 	const order = (a: Category, b: Category) => a.sortOrder - b.sortOrder || a.id - b.id;
-	const mine = cats.filter((c) => c.personId === personId);
+	const mine = cats;
 	const finish = (c: Category, values: (number | null)[], child: boolean): ReportRow => {
 		const filled = values.filter((v): v is number => v !== null);
 		const total = filled.reduce((s, v) => s + v, 0);

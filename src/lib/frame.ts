@@ -1,10 +1,10 @@
 /**
- * The month's frame (stage 2), apart from the database: a person's categories as groups with a plan, a fact and
+ * The month's frame (stage 2), apart from the database: the family's categories — one tree for everybody since
+ * 2.12.2026 — as groups with a person's plan, their fact and
  * what is left, a running total of the fact as in the spreadsheet, and the frame's balance against the income.
  */
 export interface Category {
 	id: number;
-	personId: number;
 	parentId: number | null;
 	isGroup: boolean;
 	name: string;
@@ -15,6 +15,8 @@ export interface Category {
 }
 export interface Cell {
 	categoryId: number;
+	/** whose plan and fact these are: the tree is the family's, the numbers are each person's */
+	personId: number;
 	planExpr: string | null;
 	plan: number | null;
 	factExpr: string | null;
@@ -47,8 +49,8 @@ const order = (a: Category, b: Category) => a.sortOrder - b.sortOrder || a.id - 
 
 /** An archived category shows only in a month where it still carries a number */
 export function personFrame(personId: number, cats: Category[], cells: Cell[]): PersonFrame {
-	const cell = new Map(cells.map((c) => [c.categoryId, c]));
-	const mine = cats.filter((c) => c.personId === personId);
+	const cell = new Map(cells.filter((c) => c.personId === personId).map((c) => [c.categoryId, c]));
+	const mine = cats;
 	const live = (c: Category) => !c.archived || !!(cell.get(c.id)?.plan || cell.get(c.id)?.fact);
 	let running = 0;
 	const rowsOf = (list: Category[]): FrameRow[] =>

@@ -75,16 +75,14 @@ export const lines = sqliteTable(
 );
 
 /**
- * A person's categories of spending (stage 2): each keeps a tree of their own — groups («Машина») with categories
- * under them («Топливо»), or plain categories without a group. The names are the owner's, in any language.
+ * The family's categories of spending — one tree for everybody (2.12.2026; until then each person kept a tree of
+ * their own): groups («Машина») with categories under them («Топливо»), or plain categories without a group. The
+ * names are the owner's, in any language. What each person plans and spends in a category is kept by month.
  */
 export const categories = sqliteTable(
 	'categories',
 	{
 		id: integer().primaryKey({ autoIncrement: true }),
-		personId: integer()
-			.notNull()
-			.references(() => people.id),
 		/** the group it stands in; null — a group itself, or a category outside the groups */
 		parentId: integer(),
 		isGroup: integer({ mode: 'boolean' }).notNull().default(false),
@@ -95,12 +93,12 @@ export const categories = sqliteTable(
 		archivedAt: text(),
 		createdAt: now()
 	},
-	(t) => [index('categories_person').on(t.personId, t.parentId)]
+	(t) => [index('categories_parent').on(t.parentId)]
 );
 
 /**
- * A category in a month: the frame (plan) and what was spent (fact). Both are typed as amounts are — a number
- * or a sum of the purchases («330+300») — and kept with their value in agorot.
+ * A category in a month, for one person: the frame (plan) and what was spent (fact). Both are typed as amounts
+ * are — a number or a sum of the purchases («330+300») — and kept with their value in agorot.
  */
 export const categoryMonths = sqliteTable(
 	'category_months',
@@ -108,6 +106,9 @@ export const categoryMonths = sqliteTable(
 		categoryId: integer()
 			.notNull()
 			.references(() => categories.id),
+		personId: integer()
+			.notNull()
+			.references(() => people.id),
 		/** YYYY-MM */
 		month: text().notNull(),
 		planExpr: text(),
@@ -116,7 +117,7 @@ export const categoryMonths = sqliteTable(
 		fact: integer(),
 		updatedAt: now()
 	},
-	(t) => [primaryKey({ columns: [t.categoryId, t.month] }), index('category_months_month').on(t.month)]
+	(t) => [primaryKey({ columns: [t.categoryId, t.personId, t.month] }), index('category_months_month').on(t.month)]
 );
 
 /**

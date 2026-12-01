@@ -99,13 +99,13 @@ describe('reading the spreadsheet', () => {
 
 		const { sqlite: db } = openDb(':memory:');
 		const [a, b] = listPeople(db);
-		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 10, cells: 13, lines: 10, goals: 0, trips: 0, kept: 0, copies: 0 });
+		expect(applyImport(db, p, a.id, b.id)).toEqual({ months: 4, categories: 7, cells: 13, lines: 10, goals: 0, trips: 0, kept: 0, copies: 0 });
 		// a second time nothing doubles: every person's month already has its numbers
 		expect(applyImport(db, p, a.id, b.id)).toMatchObject({ months: 0, cells: 0, lines: 0 });
 		const cats = listCategories(db);
-		// the tree follows the latest month; what only old months have goes to the archive but keeps its numbers
-		expect(cats.filter((c) => c.personId === a.id && !c.archived).map((c) => c.name)).toEqual(['רכב', 'Топливо', 'Парковка', 'אוכל', 'Супермаркет']);
-		expect(cats.filter((c) => c.personId === a.id && c.archived).map((c) => c.name)).toEqual(['תחבורה', 'Топливо', 'Парковка']);
+		// one tree for the family: what either person's latest month has is live; what only old months have is archived
+		expect(cats.filter((c) => !c.archived).map((c) => c.name)).toEqual(['רכב', 'Топливо', 'Парковка', 'אוכל', 'Супермаркет', 'Еда', 'Красота']);
+		expect(cats.filter((c) => c.archived).map((c) => c.name)).toEqual(['תחבורה', 'Топливо', 'Парковка']);
 		expect(monthCells(db, '2022-12')).toHaveLength(2);
 		expect(monthLines(db, '2026-11').filter((l) => l.personId === b.id).map((l) => [l.section, l.label, l.amount, l.carry])).toEqual([['cards', 'Её карта', 70000, 'label'], ['income', 'Её зарплата', 500000, 'label']]);
 	});

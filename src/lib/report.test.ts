@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Category } from './frame.js';
 import { personReport, reportMonths, type MonthCell } from './report.js';
 
-const cat = (id: number, name: string, over: Partial<Category> = {}): Category => ({ id, personId: 1, parentId: null, isGroup: false, name, shared: false, sortOrder: id, archived: false, ...over });
+const cat = (id: number, name: string, over: Partial<Category> = {}): Category => ({ id, parentId: null, isGroup: false, name, shared: false, sortOrder: id, archived: false, ...over });
 const cats = [
 	cat(1, 'Машина', { isGroup: true }),
 	cat(2, 'Топливо', { parentId: 1 }),
@@ -10,11 +10,11 @@ const cats = [
 	cat(4, 'Подарки'),
 	cat(5, 'Старая группа', { isGroup: true, archived: true }),
 	cat(6, 'Старое', { parentId: 5, archived: true }),
-	cat(7, 'Чужое', { personId: 2 }),
+	cat(7, 'Чужое'),
 	cat(8, 'Пустая', { parentId: 1 })
 ];
-const cell = (categoryId: number, month: string, fact: number | null, plan: number | null = null): MonthCell => ({ categoryId, month, fact, plan });
-const cells = [cell(2, '2026-08', 60000, 70000), cell(2, '2026-09', 65000, 70000), cell(2, '2026-10', 63000, 70000), cell(3, '2026-10', 15000), cell(4, '2026-09', 20000), cell(6, '2025-01', 5000), cell(7, '2026-10', 99900)];
+const cell = (categoryId: number, month: string, fact: number | null, plan: number | null = null, personId = 1): MonthCell => ({ categoryId, personId, month, fact, plan });
+const cells = [cell(2, '2026-08', 60000, 70000), cell(2, '2026-09', 65000, 70000), cell(2, '2026-10', 63000, 70000), cell(3, '2026-10', 15000), cell(4, '2026-09', 20000), cell(6, '2025-01', 5000), cell(7, '2026-10', 99900, null, 2)];
 
 describe('the report by months', () => {
 	it('the months that carry numbers, the latest ones when asked', () => {

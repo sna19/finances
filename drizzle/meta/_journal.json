@@ -50,6 +50,13 @@
       "when": 1796156885730,
       "tag": "0006_groups_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796159384352,
+      "tag": "0007_family_categories",
+      "breakpoints": true
     }
   ]
 }

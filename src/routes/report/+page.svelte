@@ -32,7 +32,9 @@
 	const reports = $derived(data ? data.people.map((p) => personReport(p.id, data!.categories, data!.cells, months, value)) : []);
 	const shown = $derived(ui.view === 'all' ? reports : reports.filter((r) => r.personId === ui.view));
 	const family = $derived(months.map((_, i) => reports.reduce((s, r) => s + r.totals[i], 0)));
-	const person = (id: number) => data?.people.find((p) => p.id === id);
+	const person = (id: number | null) => data?.people.find((p) => p.id === id);
+	// one tree for the family (2.12.2026): everybody's numbers of a category together, group by group
+	const together = $derived(data ? personReport(null, data.categories, data.cells, months, value) : null);
 	const tint = (p: Person | undefined) => (p ? colorOf(p.color)[ui.dark ? 'dark' : 'light'] : 'var(--muted)');
 
 	/** whole shekels: a year of months has to fit across */
@@ -82,7 +84,7 @@
 {#snippet table(r: PersonReport, i: number)}
 	{@const p = person(r.personId)}
 	<section class="person" style:--c={tint(p)} aria-label={p?.name}>
-		<h2><span class="dot"></span>{p?.name}</h2>
+		<h2>{#if p}<span class="dot"></span>{/if}{p?.name ?? t('report.together')}</h2>
 		{#if !r.rows.length}
 			<p class="note">{t('report.empty')}</p>
 		{:else}
@@ -178,6 +180,7 @@
 				</div>
 			</section>
 		{/if}
+		{#if ui.view === 'all' && together && reports.filter((r) => r.rows.length).length > 1}{@render table(together, reports.length + 1)}{/if}
 		{#each shown as r (r.personId)}{@render table(r, reports.indexOf(r))}{/each}
 	{/if}
 {/if}

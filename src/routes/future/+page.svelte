@@ -249,16 +249,9 @@
 			<label>{t('plan.group')}
 				<select bind:value={f.categoryId}>
 					<option value="">{t('plan.nogroup')}</option>
-					{#each data?.people ?? [] as p (p.id)}
-						{@const mine = cats.filter((c) => c.personId === p.id)}
-						{#if mine.length}
-							<optgroup label={p.name}>
-								{#each mine.filter((c) => c.parentId === null) as g (g.id)}
-									<option value={g.id}>{g.name}</option>
-									{#each mine.filter((c) => c.parentId === g.id) as c (c.id)}<option value={c.id}>&nbsp;&nbsp;&nbsp;{c.name}</option>{/each}
-								{/each}
-							</optgroup>
-						{/if}
+					{#each cats.filter((c) => c.parentId === null) as g (g.id)}
+						<option value={g.id}>{g.name}</option>
+						{#each cats.filter((c) => c.parentId === g.id) as c (c.id)}<option value={c.id}>&nbsp;&nbsp;&nbsp;{c.name}</option>{/each}
 					{/each}
 				</select>
 			</label>

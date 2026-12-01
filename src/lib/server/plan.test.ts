@@ -129,7 +129,7 @@ describe('the planner on the server', () => {
 	});
 	it('an expense stands under a category; a future expense brings its category and tags', () => {
 		const { db, b } = setup();
-		const cat = Number(db.prepare(`insert into categories (person_id, name) values (?, 'Машина')`).run(b).lastInsertRowid);
+		const cat = Number(db.prepare(`insert into categories (name) values ('Машина')`).run().lastInsertRowid);
 		const g = saveGoal(db, { personId: b, name: 'Тест #шкода', kind: 'yearly', due: '03', amountExpr: '1400', categoryId: cat });
 		const x = addItem(db, { month: '2027-03', goalId: g });
 		expect(x).toMatchObject({ name: 'Тест', categoryId: cat, who: 'person', personId: b });

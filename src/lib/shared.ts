@@ -22,8 +22,8 @@ export function isShared(c: Category, cats: Category[]): boolean {
 
 /** What a person paid for the family in a month: the fact of their shared categories */
 export function sharedPaid(personId: number, cats: Category[], cells: Cell[]): number {
-	const ids = new Set(cats.filter((c) => c.personId === personId && !c.isGroup && isShared(c, cats)).map((c) => c.id));
-	return cells.reduce((s, c) => s + (ids.has(c.categoryId) ? (c.fact ?? 0) : 0), 0);
+	const ids = new Set(cats.filter((c) => !c.isGroup && isShared(c, cats)).map((c) => c.id));
+	return cells.reduce((s, c) => s + (c.personId === personId && ids.has(c.categoryId) ? (c.fact ?? 0) : 0), 0);
 }
 
 export interface Side {

@@ -8,6 +8,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { foldStore } from '#lib/groups.js';
+	import Money from '#lib/Money.svelte';
 	import { isShared, settle, sharedPaid, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
@@ -64,7 +65,7 @@
 	async function jump(id: number) {
 		fold(id, false);
 		await tick();
-		document.getElementById(`grp-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		document.querySelector(`[data-grp="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
 	function toggleUsed() {
 		onlyUsed = !onlyUsed;
@@ -88,7 +89,27 @@
 		)
 	);
 	const person = (id: number) => data?.people.find((p) => p.id === id);
-	const jumpGroups = $derived(shown.flatMap((f) => f.groups.filter((g) => g.group).map((g) => ({ id: g.group!.id, name: g.group!.name, personId: f.personId, fact: g.fact }))));
+	// the tree is one for both: the row of groups shows each once and leads to the first block on the screen
+	const jumpGroups = $derived((shown[0]?.groups ?? []).filter((g) => g.group).map((g) => ({ id: g.group!.id, name: g.group!.name })));
+	/** the fact of every group for each of the two and together: the tree is one, so the groups line up */
+	const familyGroups = $derived.by(() => {
+		const out = new Map<string, { key: string; id: number | null; name: string; facts: number[]; total: number }>();
+		frames.forEach((f, i) => {
+			for (const g of f.groups) {
+				const key = g.group ? `g${g.group.id}` : 'loose';
+				const row = out.get(key) ?? { key, id: g.group?.id ?? null, name: g.group?.name ?? t('cat.nogroup'), facts: frames.map(() => 0), total: 0 };
+				row.facts[i] += g.fact;
+				row.total += g.fact;
+				out.set(key, row);
+			}
+		});
+		return [...out.values()].filter((r) => r.total);
+	});
+	let mergeInto = $state<number | ''>('');
+	async function merge() {
+		if (!more || mergeInto === '') return;
+		if (await act({ action: 'merge', id: more.id, into: mergeInto })) ((more = null), (mergeInto = ''));
+	}
 	function foldAll() {
 		const all = jumpGroups.map((g) => String(g.id));
 		closed = all.every((k) => closed.includes(k)) ? closed.filter((k) => !all.includes(k)) : [...new Set([...closed, ...all])];
@@ -149,10 +170,10 @@
 			return false;
 		}
 	}
-	async function setCell(categoryId: number, patch: { planExpr?: string; factExpr?: string }): Promise<string | null> {
+	async function setCell(personId: number, categoryId: number, patch: { planExpr?: string; factExpr?: string }): Promise<string | null> {
 		try {
-			const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, categoryId, ...patch });
-			if (data) data.cells = [...data.cells.filter((c) => c.categoryId !== categoryId), ...(cell ? [cell] : [])];
+			const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, personId, categoryId, ...patch });
+			if (data) data.cells = [...data.cells.filter((c) => c.categoryId !== categoryId || c.personId !== personId), ...(cell ? [cell] : [])];
 			return null;
 		} catch (e) {
 			return (e as Error).message;
@@ -160,10 +181,11 @@
 	}
 	async function addCategory(personId: number, parentId: number | null, isGroup = false) {
 		const before = new Set(data?.categories.map((c) => c.id));
-		if (!(await act({ action: 'category', personId, parentId, isGroup, name: t(isGroup ? 'cat.newGroup' : 'cat.new') }))) return;
+		if (!(await act({ action: 'category', parentId, isGroup, name: t(isGroup ? 'cat.newGroup' : 'cat.new') }))) return;
 		const made = data?.categories.find((c) => !before.has(c.id));
 		await tick();
-		const el = made && document.querySelector<HTMLInputElement>(`input[data-cat="${made.id}"]`);
+		// the tree is one for both: the new row is opened in the block it was added from
+		const el = made && document.querySelector<HTMLInputElement>(`[data-person="${personId}"] input[data-cat="${made.id}"]`);
 		el?.focus();
 		el?.select();
 	}
@@ -200,8 +222,8 @@
 
 {#snippet block(f: PersonFrame)}
 	{@const p = person(f.personId)}
-	{@const mine = (data?.categories ?? []).filter((c) => c.personId === f.personId)}
-	<section class="person" style:--c={tint(p)} aria-label={p?.name}>
+	{@const mine = data?.categories ?? []}
+	<section class="person" data-person={f.personId} style:--c={tint(p)} aria-label={p?.name}>
 		<header>
 			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="frame.income" /></h2>
 		</header>
@@ -210,7 +232,7 @@
 		{#if !mine.length}
 			<p class="note">{t('frame.empty')}</p>
 			<div class="adds">
-				<button class="primary" onclick={() => act({ action: 'seed', personId: f.personId, lang: i18n.lang })}>{t('frame.starter')}</button>
+				<button class="primary" onclick={() => act({ action: 'seed', lang: i18n.lang })}>{t('frame.starter')}</button>
 				<button onclick={() => addCategory(f.personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
 				<button onclick={() => addCategory(f.personId, null)}><Plus size={16} /> {t('cat.add')}</button>
 			</div>
@@ -222,7 +244,7 @@
 				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')}</span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
 			</div>
 			{#each f.groups as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
-				<div class="group" id={g.group ? `grp-${g.group.id}` : undefined} class:shut={!!g.group && shut(g.group.id)}>
+				<div class="group" data-grp={g.group?.id} class:shut={!!g.group && shut(g.group.id)}>
 					{#if g.group}
 						{@const gr = g.group}
 						<div class="grid ghead">
@@ -246,8 +268,8 @@
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 							</span>
-							<AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(r.cat.id, { planExpr: x })} />
-							<AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(r.cat.id, { factExpr: x })} />
+							<AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} />
+							<AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} />
 							<span class="r num left {sign(r.left)}">{r.plan || r.fact ? fmt(r.left, i18n.locale, { sign: true }) : ''}</span>
 							<span class="r num run">{r.fact ? fmt(r.runningFact, i18n.locale) : ''}</span>
 							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
@@ -292,7 +314,7 @@
 			<nav class="jump" aria-label={t('frame.jump')}>
 				<HelpIcon topic="frame.jump" size={16} />
 				{#each jumpGroups as g (g.id)}
-					<button style:--c={tint(person(g.personId))} onclick={() => jump(g.id)}>{#if ui.view === 'all'}<span class="dot"></span>{/if}{g.name}</button>
+					<button onclick={() => jump(g.id)}>{g.name}</button>
 				{/each}
 			</nav>
 		{/if}
@@ -344,6 +366,24 @@
 			{/if}
 		</section>
 	{/if}
+	{#if ui.view === 'all' && frames.length > 1 && familyGroups.length}
+		<section class="card fam">
+			<h2>{t('frame.byGroup')} <HelpIcon topic="frame.family" /></h2>
+			<table>
+				<thead>
+					<tr><th></th>{#each data.people as p (p.id)}<th style:--c={tint(p)}><span class="dot"></span> {p.name}</th>{/each}<th>{t('frame.total')}</th></tr>
+				</thead>
+				<tbody>
+					{#each familyGroups as g (g.key)}
+						<tr><th>{#if g.id}<button class="lnk" onclick={() => jump(g.id!)}>{g.name}</button>{:else}{g.name}{/if}</th>{#each g.facts as x, i (i)}<td><Money value={x || null} cents="none" /></td>{/each}<td class="tot"><Money value={g.total || null} cents="none" /></td></tr>
+					{/each}
+				</tbody>
+				<tfoot>
+					<tr><th>{t('frame.total')}</th>{#each frames as f (f.personId)}<td><Money value={f.fact} cents="none" /></td>{/each}<td class="tot"><Money value={frames.reduce((n, f) => n + f.fact, 0)} cents="none" /></td></tr>
+				</tfoot>
+			</table>
+		</section>
+	{/if}
 	<div class="blocks" class:two={shown.length > 1}>
 		{#each shown as f (f.personId)}{@render block(f)}{/each}
 	</div>
@@ -351,7 +391,8 @@
 
 {#if more}
 	{@const c = more}
-	{@const groups = (data?.categories ?? []).filter((g) => g.isGroup && g.personId === c.personId && !g.archived)}
+	{@const groups = (data?.categories ?? []).filter((g) => g.isGroup && !g.archived)}
+	{@const twins = (data?.categories ?? []).filter((x) => x.isGroup === c.isGroup && x.id !== c.id && !x.archived)}
 	<div class="backdrop" role="presentation" onclick={() => (more = null)}></div>
 	<div class="sheet" role="dialog" aria-label={c.name}>
 		<header><b>{c.name}</b><button class="link" onclick={() => (more = null)}>{t('done')}</button></header>
@@ -363,6 +404,17 @@
 			</select>
 		{/if}
 		<label class="check"><input type="checkbox" checked={shared(c)} disabled={byGroup(c)} onchange={(e) => change({ shared: e.currentTarget.checked })} /> {byGroup(c) ? t('cat.shared.byGroup') : t('cat.shared')}</label>
+		{#if twins.length}
+			<label class="lbl" for="cmerge">{t('cat.merge')} <HelpIcon topic="categories.merge" size={15} /></label>
+			<div class="mergerow">
+				<select id="cmerge" bind:value={mergeInto}>
+					<option value="">{t('cat.merge.pick')}</option>
+					{#each twins as x (x.id)}<option value={x.id}>{x.parentId ? `${groups.find((g) => g.id === x.parentId)?.name ?? ''} › ` : ''}{x.name}</option>{/each}
+				</select>
+				<button class="pill" disabled={mergeInto === ''} onclick={merge}>{t('cat.merge.go')}</button>
+			</div>
+			{#if mergeInto !== ''}<p class="note">{t('cat.merge.hint')}</p>{/if}
+		{/if}
 		<div class="seg">
 			<button onclick={() => change({ move: 'up' })}><ArrowUp size={16} /> {t('cat.up')}</button>
 			<button onclick={() => change({ move: 'down' })}><ArrowDown size={16} /> {t('cat.down')}</button>
@@ -373,6 +425,55 @@
 {/if}
 
 <style>
+	.fam table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 14px;
+	}
+	.fam th,
+	.fam td {
+		padding: 7px 4px;
+		border-bottom: 1px solid var(--line);
+		text-align: end;
+		font-weight: 400;
+	}
+	.fam thead th {
+		font-size: 13px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.fam tbody th,
+	.fam tfoot th {
+		text-align: start;
+	}
+	.fam .tot,
+	.fam tfoot td,
+	.fam tfoot th {
+		font-weight: 700;
+	}
+	.fam tfoot td,
+	.fam tfoot th {
+		border-bottom: none;
+	}
+	.lnk {
+		padding: 0;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		text-decoration: underline;
+		text-decoration-color: var(--line);
+		cursor: pointer;
+	}
+	.mergerow {
+		display: flex;
+		gap: 8px;
+	}
+	.mergerow select {
+		flex: 1;
+		min-width: 0;
+	}
 	.toolsrow {
 		display: flex;
 		align-items: center;

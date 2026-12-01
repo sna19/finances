@@ -410,20 +410,21 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 	for (const id of [mainId, secondId]) if (!db.prepare('select 1 from people where id = ?').get(id)) throw new InputError('Нет такого человека');
 	if (mainId === secondId) throw new InputError('Нужны два разных человека');
 	const stats: ImportStats = { months: 0, categories: 0, cells: 0, lines: 0, goals: 0, trips: 0, kept: 0, copies: 0 };
-	const findCat = db.prepare('select id from categories where person_id = ? and name = ? and is_group = ? and parent_id is ?');
-	const addCat = db.prepare('insert into categories (person_id, parent_id, is_group, name, sort_order) values (?, ?, ?, ?, (select coalesce(max(sort_order), 0) + 1 from categories))');
+	// one tree for the family: a category of this name in this group is the same for both people
+	const findCat = db.prepare('select id from categories where name = ? and is_group = ? and parent_id is ?');
+	const addCat = db.prepare('insert into categories (parent_id, is_group, name, sort_order) values (?, ?, ?, (select coalesce(max(sort_order), 0) + 1 from categories))');
 	const made = new Set<number>();
-	const idOf = (pid: number, name: string, isGroup: boolean, parent: number | null) => {
-		const have = findCat.get(pid, name, isGroup ? 1 : 0, parent) as { id: number } | undefined;
+	const idOf = (name: string, isGroup: boolean, parent: number | null) => {
+		const have = findCat.get(name, isGroup ? 1 : 0, parent) as { id: number } | undefined;
 		if (have) return have.id;
-		const id = Number(addCat.run(pid, parent, isGroup ? 1 : 0, name).lastInsertRowid);
+		const id = Number(addCat.run(parent, isGroup ? 1 : 0, name).lastInsertRowid);
 		made.add(id);
 		if (!isGroup) stats.categories++;
 		return id;
 	};
-	const hasCells = db.prepare('select 1 from category_months m join categories c on c.id = m.category_id where m.month = ? and c.person_id = ? limit 1');
+	const hasCells = db.prepare('select 1 from category_months m where m.month = ? and m.person_id = ? limit 1');
 	const hasLines = db.prepare('select 1 from lines where month = ? and person_id = ? limit 1');
-	const putCell = db.prepare('insert or replace into category_months (category_id, month, plan_expr, plan, fact_expr, fact) values (?, ?, ?, ?, ?, ?)');
+	const putCell = db.prepare('insert or replace into category_months (category_id, person_id, month, plan_expr, plan, fact_expr, fact) values (?, ?, ?, ?, ?, ?, ?)');
 	const putLine = db.prepare(`insert into lines (month, person_id, section, label, expr, amount, carry, sort_order, transfer_to, account_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 	// the cards of each person's latest month become their cards in the app (when a card of that name is not there yet)
 	const findAcc = db.prepare(`select id from accounts where person_id = ? and name = ? and kind = 'card'`);
@@ -440,7 +441,7 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 		if (m) return m;
 		m = new Map();
 		const rows = db
-			.prepare(`select m.month, c.name, m.fact from category_months m join categories c on c.id = m.category_id where c.person_id = ? and m.fact is not null and m.fact <> 0`)
+			.prepare(`select m.month, c.name, m.fact from category_months m join categories c on c.id = m.category_id where m.person_id = ? and m.fact is not null and m.fact <> 0`)
 			.all(pid) as { month: string; name: string; fact: number }[];
 		const by = new Map<string, string[]>();
 		for (const r of rows) by.set(r.month, [...(by.get(r.month) ?? []), `${r.name}=${r.fact}`]);
@@ -465,9 +466,9 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 							stats.copies++;
 						} else if (sig) knownOf(pid).set(sig, mo.month);
 						for (const c of cats) {
-							const parent = c.group ? idOf(pid, c.group, true, null) : null;
-							const id = idOf(pid, c.name, false, parent);
-							putCell.run(id, mo.month, c.planExpr, c.plan, c.factExpr, c.fact);
+							const parent = c.group ? idOf(c.group, true, null) : null;
+							const id = idOf(c.name, false, parent);
+							putCell.run(id, pid, mo.month, c.planExpr, c.plan, c.factExpr, c.fact);
 							stats.cells++;
 						}
 						any = any || cats.length > 0;
@@ -522,17 +523,15 @@ export function applyImport(db: Database.Database, parsed: Parsed, mainId: numbe
 			const rows = db
 				.prepare(
 					`select c.id, c.parent_id as parent from category_months m join categories c on c.id = m.category_id
-					  where c.person_id = ? and m.month = (select max(m2.month) from category_months m2 join categories c2 on c2.id = m2.category_id where c2.person_id = ?)`
+					  where m.person_id = ? and m.month = (select max(m2.month) from category_months m2 where m2.person_id = ?)`
 				)
 				.all(pid, pid) as { id: number; parent: number | null }[];
 			ids = new Set(rows.flatMap((r) => (r.parent ? [r.id, r.parent] : [r.id])));
 			inLatest.set(pid, ids);
 			return ids;
 		};
-		for (const id of made) {
-			const pid = (db.prepare('select person_id as p from categories where id = ?').get(id) as { p: number }).p;
-			if (!latestOf(pid).has(id)) archive.run(id);
-		}
+		// the tree is the family's: what neither person's latest month has goes to the archive
+		for (const id of made) if (!latestOf(mainId).has(id) && !latestOf(secondId).has(id)) archive.run(id);
 	})();
 	return stats;
 }

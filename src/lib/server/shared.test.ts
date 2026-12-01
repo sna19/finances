@@ -28,18 +28,18 @@ describe('shared categories', () => {
 	it('a category is the family\'s by its own mark or its group\'s; the split is kept', () => {
 		const { sqlite: db } = openDb(':memory:');
 		const [a, b] = listPeople(db);
-		const food = saveCategory(db, { personId: a.id, isGroup: true, name: 'Еда' });
-		const market = saveCategory(db, { personId: a.id, parentId: food, name: 'Супермаркет' });
-		const mine = saveCategory(db, { personId: a.id, name: 'Моё' });
-		const home = saveCategory(db, { personId: b.id, name: 'Дом' });
-		const hers = saveCategory(db, { personId: b.id, name: 'Её' });
+		const food = saveCategory(db, { isGroup: true, name: 'Еда' });
+		const market = saveCategory(db, { parentId: food, name: 'Супермаркет' });
+		const mine = saveCategory(db, { name: 'Моё' });
+		const home = saveCategory(db, { name: 'Дом' });
+		const hers = saveCategory(db, { name: 'Её' });
 		saveCategory(db, { id: food, shared: true });
 		saveCategory(db, { id: home, shared: true });
 		const M = '2026-10';
-		setCell(db, { month: M, categoryId: market, factExpr: '3000' });
-		setCell(db, { month: M, categoryId: mine, factExpr: '500' });
-		setCell(db, { month: M, categoryId: home, factExpr: '1000+400' });
-		setCell(db, { month: M, categoryId: hers, factExpr: '700' });
+		setCell(db, { personId: a.id, month: M, categoryId: market, factExpr: '3000' });
+		setCell(db, { personId: a.id, month: M, categoryId: mine, factExpr: '500' });
+		setCell(db, { personId: b.id, month: M, categoryId: home, factExpr: '1000+400' });
+		setCell(db, { personId: b.id, month: M, categoryId: hers, factExpr: '700' });
 		const f = getFrame(db, M);
 		expect(sharedPaid(a.id, f.categories, f.cells)).toBe(300000);
 		expect(sharedPaid(b.id, f.categories, f.cells)).toBe(140000);

@@ -19,7 +19,7 @@ export function listGoals(db: Database.Database, withDone = false) {
 export const getGoals = (db: Database.Database) => ({
 	people: listPeople(db),
 	goals: listGoals(db),
-	categories: (db.prepare('select id, person_id as personId, parent_id as parentId, is_group as isGroup, name, shared, sort_order as sortOrder, archived_at is not null as archived from categories where archived_at is null order by sort_order, id').all() as Record<string, unknown>[]).map((c) => ({ ...c, isGroup: !!c.isGroup, shared: !!c.shared, archived: false })),
+	categories: (db.prepare('select id, parent_id as parentId, is_group as isGroup, name, shared, sort_order as sortOrder, archived_at is not null as archived from categories where archived_at is null order by sort_order, id').all() as Record<string, unknown>[]).map((c) => ({ ...c, isGroup: !!c.isGroup, shared: !!c.shared, archived: false })),
 	tags: listTags(db)
 });
 
