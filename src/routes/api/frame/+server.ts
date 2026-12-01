@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
-import { copyPlan, getFrame, saveCategory, mergeCategories, seedCategories, setCell, setSplit } from '#lib/server/frame.js';
+import { copyPlan, getFrame, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, setCell, setSplit } from '#lib/server/frame.js';
 
 /** GET ?m=YYYY-MM — the month's frame: categories, plans and facts, incomes */
 export function GET({ url }) {
@@ -13,7 +13,7 @@ export function GET({ url }) {
 	}
 }
 
-/** POST { action: cell (personId, categoryId) | copyPlan | category | merge (id, into) | seed, month, … } — answers with the month's frame again */
+/** POST { action: cell (personId, categoryId) | copyPlan | category | merge (id, into) | order (ids) | remove (ids) | seed, month, … } — answers with the month's frame again */
 export async function POST({ request }) {
 	const b = await request.json().catch(() => null);
 	if (!b || typeof b.action !== 'string') error(400, 'expected { action, … }');
@@ -24,6 +24,8 @@ export async function POST({ request }) {
 		else if (b.action === 'category') saveCategory(db, b);
 		else if (b.action === 'seed') seedCategories(db, b.lang);
 		else if (b.action === 'merge') mergeCategories(db, b.id, b.into);
+		else if (b.action === 'order') orderCategories(db, b.ids);
+		else if (b.action === 'remove') removeCategories(db, b.ids);
 		else if (b.action === 'split') setSplit(db, b.split);
 		else error(400, 'unknown action');
 		return json(getFrame(db, b.month));

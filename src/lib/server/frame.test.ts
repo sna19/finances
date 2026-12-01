@@ -3,7 +3,7 @@ import { frameBalance, personFrame, STARTER } from '../frame.js';
 import { openDb } from './db.js';
 import { listComments, setComment } from './comments.js';
 import { addLine, InputError, listPeople } from './budget.js';
-import { copyPlan, getFrame, listCategories, mergeCategories, saveCategory, seedCategories, setCell } from './frame.js';
+import { copyPlan, getFrame, listCategories, mergeCategories, orderCategories, removeCategories, saveCategory, seedCategories, setCell } from './frame.js';
 
 function setup() {
 	const { sqlite: db } = openDb(':memory:');
@@ -74,6 +74,36 @@ describe('categories', () => {
 		expect(listComments(db)).toEqual({ [key(food)]: 'праздник\nгости' });
 		expect(setComment(db, key(food), '')).toBeNull();
 		expect(listComments(db)).toEqual({});
+	});
+
+	it('a drag puts neighbours in a new order without touching the other levels', () => {
+		const { db, a } = setup();
+		const car = saveCategory(db, { isGroup: true, name: 'Машина' });
+		const [x, y, z] = ['А', 'Б', 'В'].map((name) => saveCategory(db, { parentId: car, name }));
+		const home = saveCategory(db, { isGroup: true, name: 'Дом' });
+		orderCategories(db, [z, x, y]);
+		orderCategories(db, [home, car]);
+		expect(personFrame(a.id, listCategories(db), []).groups.map((g) => [g.group?.name, g.rows.map((r) => r.cat.name)])).toEqual([['Дом', []], ['Машина', ['В', 'А', 'Б']]]);
+		expect(() => orderCategories(db, [x, home])).toThrow(InputError);
+		expect(() => orderCategories(db, [])).toThrow(InputError);
+	});
+
+	it('several removed at once: the empty are deleted, those with numbers go to the archive; a group goes with its own', () => {
+		const { db, a } = setup();
+		const car = saveCategory(db, { isGroup: true, name: 'Машина' });
+		const fuel = saveCategory(db, { parentId: car, name: 'Топливо' });
+		const wash = saveCategory(db, { parentId: car, name: 'Мойка' });
+		const junk = saveCategory(db, { isGroup: true, name: 'Лишнее' });
+		const j1 = saveCategory(db, { parentId: junk, name: 'Пустая' });
+		const loose = saveCategory(db, { name: 'Одна' });
+		setCell(db, { personId: a.id, month: M, categoryId: fuel, factExpr: '100' });
+		expect(removeCategories(db, [car, junk, loose])).toEqual({ deleted: 3, archived: 1 });
+		const left = listCategories(db);
+		expect(left.map((c) => [c.name, c.archived])).toEqual([['Машина', true], ['Топливо', true]]);
+		expect(left.some((c) => [wash, j1, junk, loose].includes(c.id))).toBe(false);
+		// the numbers stay in their month
+		expect(getFrame(db, M).cells).toHaveLength(1);
+		expect(removeCategories(db, [999])).toEqual({ deleted: 0, archived: 0 });
 	});
 
 	it('the usual tree to start from, in the language of the screen; only for a family without categories', () => {

@@ -7,6 +7,8 @@
 	import Archive from '@lucide/svelte/icons/archive';
 	import Users from '@lucide/svelte/icons/users';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import GripVertical from '@lucide/svelte/icons/grip-vertical';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { foldStore } from '#lib/groups.js';
 	import Money from '#lib/Money.svelte';
 	import Comment from '#lib/Comment.svelte';
@@ -93,20 +95,104 @@
 	const person = (id: number) => data?.people.find((p) => p.id === id);
 	// the tree is one for both: the row of groups shows each once and leads to the first block on the screen
 	const jumpGroups = $derived((shown[0]?.groups ?? []).filter((g) => g.group).map((g) => ({ id: g.group!.id, name: g.group!.name })));
-	/** the fact of every group for each of the two and together: the tree is one, so the groups line up */
-	const familyGroups = $derived.by(() => {
-		const out = new Map<string, { key: string; id: number | null; name: string; facts: number[]; total: number }>();
-		frames.forEach((f, i) => {
-			for (const g of f.groups) {
+	/**
+	 * Both together (owner 2.12.2026: «если вместе — экран категорий один, а колонки для обоих, и можно разделить
+	 * платёж, введя цифры для каждого; нет смысла дублировать список категорий»): the tree once, each person's plan
+	 * and fact in a column of their own. On a narrow screen one of the two — plan or fact — is shown at a time.
+	 */
+	let val = $state<'plan' | 'fact'>('fact');
+	const combined = $derived.by(() => {
+		const out: { key: string; group: Category | null; plan: number[]; fact: number[]; rows: { cat: Category; cells: (PersonFrame['groups'][number]['rows'][number] | undefined)[] }[] }[] = [];
+		const index = new Map<string, number>();
+		frames.forEach((f, i) =>
+			f.groups.forEach((g) => {
 				const key = g.group ? `g${g.group.id}` : 'loose';
-				const row = out.get(key) ?? { key, id: g.group?.id ?? null, name: g.group?.name ?? t('cat.nogroup'), facts: frames.map(() => 0), total: 0 };
-				row.facts[i] += g.fact;
-				row.total += g.fact;
-				out.set(key, row);
-			}
-		});
-		return [...out.values()].filter((r) => r.total);
+				let k = index.get(key);
+				if (k === undefined) {
+					k = out.length;
+					index.set(key, k);
+					out.push({ key, group: g.group, plan: frames.map(() => 0), fact: frames.map(() => 0), rows: [] });
+				}
+				out[k].plan[i] += g.plan;
+				out[k].fact[i] += g.fact;
+				for (const r of g.rows) {
+					let row = out[k].rows.find((x) => x.cat.id === r.cat.id);
+					if (!row) out[k].rows.push((row = { cat: r.cat, cells: frames.map(() => undefined) }));
+					row.cells[i] = r;
+				}
+			})
+		);
+		return out;
 	});
+	const sum = (xs: number[]) => xs.reduce((n, x) => n + x, 0);
+	// ── managing the tree: pick several to remove them, or turn the order on and drag (owner 2.12.2026) ─────────
+	let mode = $state<'none' | 'pick' | 'sort'>('none');
+	let picked = $state<number[]>([]);
+	function setMode(m: 'pick' | 'sort') {
+		mode = mode === m ? 'none' : m;
+		picked = [];
+	}
+	/** a group is picked with everything that stands in it */
+	function pick(c: Category) {
+		const ids = c.isGroup ? [c.id, ...(data?.categories ?? []).filter((x) => x.parentId === c.id && !x.archived).map((x) => x.id)] : [c.id];
+		picked = picked.includes(c.id) ? picked.filter((x) => !ids.includes(x)) : [...new Set([...picked, ...ids])];
+	}
+	async function removePicked() {
+		if (!picked.length || !confirm(t('cat.remove.ask'))) return;
+		if (await act({ action: 'remove', ids: picked })) ((picked = []), (mode = 'none'));
+	}
+	const catOf = (id: number) => data?.categories.find((c) => c.id === id);
+	const byOrder = (a: Category, b: Category) => a.sortOrder - b.sortOrder || a.id - b.id;
+	/** `over` — the group a category would be dropped into; undefined — it only changes its place among its own */
+	let drag = $state<{ id: number; lastY: number; over: number | undefined; moved: boolean } | null>(null);
+	function grab(e: PointerEvent, id: number) {
+		e.preventDefault();
+		drag = { id, lastY: e.clientY, over: undefined, moved: false };
+		document.body.style.userSelect = 'none';
+		window.addEventListener('pointermove', dragMove);
+		window.addEventListener('pointerup', dragEnd);
+		window.addEventListener('pointercancel', dragEnd);
+	}
+	function dragMove(e: PointerEvent) {
+		const me = drag && catOf(drag.id);
+		if (!drag || !data || !me) return;
+		const down = e.clientY > drag.lastY;
+		drag.lastY = e.clientY;
+		if (e.clientY < 90) window.scrollBy(0, -14);
+		else if (e.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
+		const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+		const rowEl = el?.closest<HTMLElement>('[data-row]');
+		const grpEl = el?.closest<HTMLElement>('[data-grp]');
+		const top = me.parentId === null;
+		// what it is over: at the top level — a group or a category that stands alone; inside a group — a row
+		const overEl = top ? (grpEl ?? rowEl) : rowEl;
+		const target = overEl ? catOf(Number(top && grpEl ? grpEl.dataset.grp : overEl.dataset.row)) : undefined;
+		const overGroup = grpEl ? Number(grpEl.dataset.grp) : undefined;
+		drag.over = !top && overGroup !== undefined && overGroup !== me.parentId ? overGroup : undefined;
+		if (drag.over !== undefined || !target || !overEl || target.id === me.id || target.parentId !== me.parentId) return;
+		const r = overEl.getBoundingClientRect();
+		if (down ? e.clientY < r.top + r.height / 2 : e.clientY > r.top + r.height / 2) return;
+		const sibs = data.categories.filter((c) => c.parentId === me.parentId).sort(byOrder);
+		const ids = sibs.map((c) => c.id).filter((id) => id !== me.id);
+		ids.splice(ids.indexOf(target.id) + (down ? 1 : 0), 0, me.id);
+		const places = sibs.map((c) => c.sortOrder).sort((a, b) => a - b);
+		for (let i = 1; i < places.length; i++) if (places[i] <= places[i - 1]) places[i] = places[i - 1] + 0.001;
+		const at = new Map(ids.map((id, i) => [id, places[i]]));
+		data.categories = data.categories.map((c) => (at.has(c.id) ? { ...c, sortOrder: at.get(c.id)! } : c));
+		drag.moved = true;
+	}
+	async function dragEnd() {
+		window.removeEventListener('pointermove', dragMove);
+		window.removeEventListener('pointerup', dragEnd);
+		window.removeEventListener('pointercancel', dragEnd);
+		document.body.style.userSelect = '';
+		const d = drag;
+		drag = null;
+		const me = d && catOf(d.id);
+		if (!d || !data || !me) return;
+		if (d.over !== undefined) return void (await act({ action: 'category', id: me.id, parentId: d.over }));
+		if (d.moved) await act({ action: 'order', ids: data.categories.filter((c) => c.parentId === me.parentId).sort(byOrder).map((c) => c.id) });
+	}
 	let mergeInto = $state<number | ''>('');
 	async function merge() {
 		if (!more || mergeInto === '') return;
@@ -249,11 +335,12 @@
 				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')}</span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
 			</div>
 			{#each f.groups as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
-				<div class="group" data-grp={g.group?.id} class:shut={!!g.group && shut(g.group.id)}>
+				<div class="group" data-grp={g.group?.id} class:shut={!!g.group && shut(g.group.id)} class:dragging={!!g.group && drag?.id === g.group.id} class:target={!!g.group && drag?.over === g.group.id}>
 					{#if g.group}
 						{@const gr = g.group}
 						<div class="grid ghead">
 							<span class="ncell">
+								{@render lead(gr)}
 								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
 								<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
 								{#if gr.shared}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
@@ -270,8 +357,9 @@
 					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
 						{@const kp = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
 						{@const kf = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
-						<div class="grid row" class:archived={r.cat.archived}>
+						<div class="grid row" class:archived={r.cat.archived} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
 							<span class="ncell">
+								{@render lead(r.cat)}
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 							</span>
@@ -300,6 +388,98 @@
 	</section>
 {/snippet}
 
+{#snippet lead(c: Category)}
+	{#if mode === 'sort'}
+		<span class="grip" role="button" tabindex="-1" aria-label="{t('plan.drag')}: {c.name}" title={t('plan.drag')} onpointerdown={(e) => grab(e, c.id)}><GripVertical size={16} /></span>
+	{:else if mode === 'pick'}
+		<input type="checkbox" class="pick" checked={picked.includes(c.id)} aria-label={c.name} onchange={() => pick(c)} />
+	{/if}
+{/snippet}
+
+{#snippet both()}
+	<section class="person bothb" class:showplan={val === 'plan'} aria-label={t('view.all')}>
+		<header>
+			<h2>{t('view.all')} <HelpIcon topic="frame.family" /></h2>
+			<div class="seg small pf" role="radiogroup" aria-label={t('frame.plan')}>
+				<button role="radio" aria-checked={val === 'plan'} class:on={val === 'plan'} onclick={() => (val = 'plan')}>{t('frame.plan')}</button>
+				<button role="radio" aria-checked={val === 'fact'} class:on={val === 'fact'} onclick={() => (val = 'fact')}>{t('frame.fact')}</button>
+			</div>
+		</header>
+		{#if !data?.categories.length}
+			<p class="note">{t('frame.empty')}</p>
+			<div class="adds">
+				<button class="primary" onclick={() => act({ action: 'seed', lang: i18n.lang })}>{t('frame.starter')}</button>
+				<button onclick={() => addCategory(frames[0].personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
+			</div>
+		{:else}
+			<div class="bg head">
+				<span>{t('frame.cat')}</span>
+				{#each frames as f (f.personId)}<span class="r pc" style:--c={tint(person(f.personId))}><small>{t('frame.plan')}</small><span class="dot"></span>{person(f.personId)?.name}</span>{/each}
+				{#each frames as f (f.personId)}<span class="r fc" style:--c={tint(person(f.personId))}><small>{t('frame.fact')}</small><span class="dot"></span>{person(f.personId)?.name}</span>{/each}
+				<span class="r tn">{t('frame.total')}</span><span class="r tw">{t('frame.left')}</span><span></span>
+			</div>
+			{#each combined as g (g.key)}
+				<div class="group" data-grp={g.group?.id} class:shut={!!g.group && shut(g.group.id)} class:dragging={!!g.group && drag?.id === g.group.id} class:target={!!g.group && drag?.over === g.group.id}>
+					{#if g.group}
+						{@const gr = g.group}
+						<div class="bg ghead">
+							<span class="ncell">
+								{@render lead(gr)}
+								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
+								<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
+								{#if gr.shared}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+							</span>
+							{#each g.plan as x, i (i)}<span class="r num pc">{x ? fmt(x, i18n.locale) : ''}</span>{/each}
+							{#each g.fact as x, i (i)}<span class="r num fc">{x ? fmt(x, i18n.locale) : ''}</span>{/each}
+							<span class="r num tn">{fmt(sum(val === 'plan' ? g.plan : g.fact), i18n.locale)}</span>
+							<span class="r num tw {sign(sum(g.plan) - sum(g.fact))}">{sum(g.plan) || sum(g.fact) ? fmt(sum(g.plan) - sum(g.fact), i18n.locale, { sign: true }) : ''}</span>
+							<span class="gtools">
+								<button class="icon gadd" aria-label="{t('cat.add')}: {gr.name}" onclick={() => addCategory(frames[0].personId, gr.id)}><Plus size={16} /></button>
+								<button class="icon" aria-label="{t('cat.more')}: {gr.name}" onclick={() => (more = gr)}><Ellipsis size={16} /></button>
+							</span>
+						</div>
+					{/if}
+					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.cells.some((c) => c && (c.plan || c.fact || c.cell)))) as r (r.cat.id)}
+						{@const plans = r.cells.map((c) => c?.plan ?? 0)}
+						{@const facts = r.cells.map((c) => c?.fact ?? 0)}
+						<div class="bg row" class:archived={r.cat.archived} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
+							<span class="ncell">
+								{@render lead(r.cat)}
+								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
+								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+							</span>
+							{#each frames as f, i (f.personId)}
+								{@const k = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
+								<span class="pc"><Comment text={comments.map[k]} onSave={(x) => saveComment(k, x)}><AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}, {person(f.personId)?.name}: {r.cat.name}" value={r.cells[i]?.cell?.plan ?? null} expr={r.cells[i]?.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment></span>
+							{/each}
+							{#each frames as f, i (f.personId)}
+								{@const k = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
+								<span class="fc"><Comment text={comments.map[k]} onSave={(x) => saveComment(k, x)}><AmountInput col="fact-{f.personId}" label="{t('frame.fact')}, {person(f.personId)?.name}: {r.cat.name}" value={r.cells[i]?.cell?.fact ?? null} expr={r.cells[i]?.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment></span>
+							{/each}
+							<span class="r num tn">{sum(val === 'plan' ? plans : facts) ? fmt(sum(val === 'plan' ? plans : facts), i18n.locale) : ''}</span>
+							<span class="r num tw {sign(sum(plans) - sum(facts))}">{sum(plans) || sum(facts) ? fmt(sum(plans) - sum(facts), i18n.locale, { sign: true }) : ''}</span>
+							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
+						</div>
+					{/each}
+				</div>
+			{/each}
+			<div class="bg total">
+				<span>{t('frame.total')}</span>
+				{#each frames as f (f.personId)}<span class="r num pc">{fmt(f.plan, i18n.locale)}</span>{/each}
+				{#each frames as f (f.personId)}<span class="r num fc">{fmt(f.fact, i18n.locale)}</span>{/each}
+				<span class="r num tn">{fmt(sum(frames.map((f) => (val === 'plan' ? f.plan : f.fact))), i18n.locale)}</span>
+				<span class="r num tw {sign(sum(frames.map((f) => f.plan - f.fact)))}">{fmt(sum(frames.map((f) => f.plan - f.fact)), i18n.locale, { sign: true })}</span>
+				<span></span>
+			</div>
+			<div class="adds">
+				<button onclick={() => addCategory(frames[0].personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
+				<button onclick={() => addCategory(frames[0].personId, null)}><Plus size={16} /> {t('cat.add')}</button>
+				<HelpIcon topic="categories.manage" />
+			</div>
+		{/if}
+	</section>
+{/snippet}
+
 <div class="head">
 	<div>
 		<h1>{t('frame.title')} <HelpIcon topic="frame.screen" /></h1>
@@ -315,8 +495,22 @@
 	{#if data.categories.length}
 		<div class="toolsrow">
 			<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
+			<span class="modes">
+				<button class:on={mode === 'pick'} aria-pressed={mode === 'pick'} onclick={() => setMode('pick')}>{t('cat.pick')}</button>
+				<button class:on={mode === 'sort'} aria-pressed={mode === 'sort'} onclick={() => setMode('sort')}>{t('cat.sort')}</button>
+				<HelpIcon topic="categories.edit" size={16} />
+			</span>
 			{#if jumpGroups.length}<button class="foldall" onclick={foldAll}>{jumpGroups.every((g) => closed.includes(String(g.id))) ? t('fold.open') : t('fold.close')}</button>{/if}
 		</div>
+		{#if mode === 'pick'}
+			<div class="pickbar">
+				<span>{t('cat.picked')}: <b>{picked.length}</b></span>
+				<button class="del" disabled={!picked.length} onclick={removePicked}><Trash2 size={15} /> {t('cat.remove')}</button>
+				<button onclick={() => setMode('pick')}>{t('cancel')}</button>
+			</div>
+		{:else if mode === 'sort'}
+			<p class="note sorthint">{t('cat.sort.hint')}</p>
+		{/if}
 		{#if jumpGroups.length > 1}
 			<nav class="jump" aria-label={t('frame.jump')}>
 				<HelpIcon topic="frame.jump" size={16} />
@@ -373,27 +567,13 @@
 			{/if}
 		</section>
 	{/if}
-	{#if ui.view === 'all' && frames.length > 1 && familyGroups.length}
-		<section class="card fam">
-			<h2>{t('frame.byGroup')} <HelpIcon topic="frame.family" /></h2>
-			<table>
-				<thead>
-					<tr><th></th>{#each data.people as p (p.id)}<th style:--c={tint(p)}><span class="dot"></span> {p.name}</th>{/each}<th>{t('frame.total')}</th></tr>
-				</thead>
-				<tbody>
-					{#each familyGroups as g (g.key)}
-						<tr><th>{#if g.id}<button class="lnk" onclick={() => jump(g.id!)}>{g.name}</button>{:else}{g.name}{/if}</th>{#each g.facts as x, i (i)}<td><Money value={x || null} cents="none" /></td>{/each}<td class="tot"><Money value={g.total || null} cents="none" /></td></tr>
-					{/each}
-				</tbody>
-				<tfoot>
-					<tr><th>{t('frame.total')}</th>{#each frames as f (f.personId)}<td><Money value={f.fact} cents="none" /></td>{/each}<td class="tot"><Money value={frames.reduce((n, f) => n + f.fact, 0)} cents="none" /></td></tr>
-				</tfoot>
-			</table>
-		</section>
+	{#if ui.view === 'all' && frames.length > 1}
+		{@render both()}
+	{:else}
+		<div class="blocks">
+			{#each shown as f (f.personId)}{@render block(f)}{/each}
+		</div>
 	{/if}
-	<div class="blocks" class:two={shown.length > 1}>
-		{#each shown as f (f.personId)}{@render block(f)}{/each}
-	</div>
 {/if}
 
 {#if more}
@@ -432,46 +612,164 @@
 {/if}
 
 <style>
-	.fam table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 14px;
+	.toolsrow {
+		flex-wrap: wrap;
 	}
-	.fam th,
-	.fam td {
-		padding: 7px 4px;
-		border-bottom: 1px solid var(--line);
-		text-align: end;
-		font-weight: 400;
+	.modes {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin-inline-start: auto;
 	}
-	.fam thead th {
+	.modes button,
+	.pickbar button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
 		font-size: 13px;
+		cursor: pointer;
+	}
+	.modes button.on {
+		border-color: var(--text);
+		background: var(--text);
+		color: var(--bg);
 		font-weight: 600;
-		white-space: nowrap;
 	}
-	.fam tbody th,
-	.fam tfoot th {
-		text-align: start;
+	.pickbar {
+		position: sticky;
+		top: 0;
+		z-index: 6;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0 -12px 8px;
+		padding: 8px 12px;
+		background: var(--bg);
 	}
-	.fam .tot,
-	.fam tfoot td,
-	.fam tfoot th {
+	.pickbar span {
+		flex: 1;
+	}
+	.pickbar .del {
+		border-color: var(--down);
+		color: var(--down);
+		font-weight: 600;
+	}
+	.pickbar .del:disabled {
+		opacity: 0.4;
+	}
+	.sorthint {
+		margin: 0 0 8px;
+	}
+	/* the handle a category or a group is dragged by: a finger on it does not scroll the page */
+	.grip {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 34px;
+		color: var(--muted);
+		cursor: grab;
+		touch-action: none;
+	}
+	.pick {
+		flex: none;
+		width: 20px;
+		height: 20px;
+		margin: 0 2px;
+	}
+	.dragging {
+		position: relative;
+		z-index: 2;
+		border-radius: 8px;
+		background: var(--surface);
+		box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+	}
+	.group.target {
+		border-radius: 8px;
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
+	/* both together: the tree once, a column for each person's plan and each person's fact */
+	.bothb {
+		max-width: 900px;
+		box-sizing: border-box;
+	}
+	.bothb > header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.bg {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) repeat(4, 5.5em) 5.6em 58px;
+		align-items: center;
+		gap: 2px 4px;
+	}
+	.bg.head {
+		margin: 12px 0 2px;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--muted);
+	}
+	.bg.head span:first-child {
+		padding-inline-start: 8px;
+	}
+	.bg.head small {
+		display: block;
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+	}
+	.bg.head .dot {
+		display: inline-block;
+		margin-inline-end: 4px;
+	}
+	.bg.total {
+		padding-top: 8px;
+		border-top: 2px solid var(--line);
 		font-weight: 700;
 	}
-	.fam tfoot td,
-	.fam tfoot th {
-		border-bottom: none;
+	.bg.total span:first-child {
+		padding-inline-start: 8px;
 	}
-	.lnk {
-		padding: 0;
-		border: none;
-		background: none;
-		color: inherit;
-		font: inherit;
-		text-align: start;
-		text-decoration: underline;
-		text-decoration-color: var(--line);
-		cursor: pointer;
+	.bg .tn,
+	.pf {
+		display: none;
+	}
+	.bg.ghead .gtools,
+	.bg.row > .icon {
+		justify-self: end;
+	}
+	/* a phone has room for two people in one of the two — the plan or the fact — and their sum */
+	@media (max-width: 760px) {
+		.bg {
+			grid-template-columns: minmax(0, 1fr) 4.9em 4.9em 4.4em 26px;
+			font-size: 14px;
+		}
+		.pf {
+			display: grid;
+			width: 150px;
+		}
+		.bg .tn {
+			display: block;
+		}
+		.bg .tw,
+		.bothb:not(.showplan) .bg .pc,
+		.bothb.showplan .bg .fc,
+		.bg.head small,
+		.bg .gadd {
+			display: none;
+		}
+		.bg.ghead .gtools {
+			grid-column: auto;
+		}
 	}
 	.mergerow {
 		display: flex;
@@ -576,10 +874,6 @@
 	   its numbers stand too far apart to be read as one row (owner 2.12.2026) */
 	.blocks:not(.two) {
 		max-width: 600px;
-	}
-	.fam {
-		max-width: 600px;
-		box-sizing: border-box;
 	}
 	@media (min-width: 1000px) {
 		.blocks.two {

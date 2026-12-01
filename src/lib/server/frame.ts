@@ -168,6 +168,65 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 }
 
 /**
+ * Neighbours in a new order (a drag): the ids of one level — the categories of a group, or the top level — as they
+ * now stand. They take the places they had among themselves, so the other levels are not disturbed.
+ */
+export function orderCategories(db: Database.Database, ids: unknown) {
+	if (!Array.isArray(ids) || !ids.length || ids.some((x) => !Number.isInteger(x))) throw new InputError('Порядок — список категорий');
+	const rows = (ids as number[]).map((id) => category(db, id));
+	if (new Set(rows.map((r) => r.parentId)).size > 1) throw new InputError('Порядок задаётся внутри одной группы');
+	const places = rows.map((r) => r.sortOrder).sort((a, b) => a - b);
+	const set = db.prepare('update categories set sort_order = ? where id = ?');
+	db.transaction(() => rows.forEach((r, i) => set.run(places[i] === places[i - 1] ? places[i] + i : places[i], r.id)))();
+}
+
+/**
+ * Several categories removed at once. What never carried a number and nothing points at is deleted for good; what
+ * has numbers in any month (or a future expense, or a planned payment under it) goes to the archive — it stays in its
+ * months and in the report. A group goes with what stands in it.
+ */
+export function removeCategories(db: Database.Database, ids: unknown): { deleted: number; archived: number } {
+	if (!Array.isArray(ids) || ids.some((x) => !Number.isInteger(x))) throw new InputError('Что убрать — список категорий');
+	const all = listCategories(db);
+	const picked = new Set<number>();
+	for (const id of ids as number[]) {
+		const c = all.find((x) => x.id === id);
+		if (!c) continue;
+		picked.add(c.id);
+		if (c.isGroup) for (const k of all.filter((x) => x.parentId === c.id)) picked.add(k.id);
+	}
+	const used = (id: number) =>
+		!!db.prepare('select 1 from category_months where category_id = ? limit 1').get(id) ||
+		!!db.prepare('select 1 from goals where category_id = ? limit 1').get(id) ||
+		!!db.prepare('select 1 from plan_items where category_id = ? limit 1').get(id);
+	const out = { deleted: 0, archived: 0 };
+	db.transaction(() => {
+		const archive = db.prepare(`update categories set archived_at = coalesce(archived_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) where id = ?`);
+		const del = db.prepare('delete from categories where id = ?');
+		const kept = new Set<number>();
+		// the categories first, then the groups: a group is deleted only when nothing of it had to be kept
+		for (const c of all.filter((x) => picked.has(x.id) && !x.isGroup)) {
+			if (used(c.id)) {
+				archive.run(c.id);
+				kept.add(c.id);
+				if (c.parentId !== null) kept.add(c.parentId);
+				out.archived++;
+			} else {
+				db.prepare(`delete from comments where key like ?`).run(`cell:${c.id}:%`);
+				del.run(c.id);
+				out.deleted++;
+			}
+		}
+		for (const g of all.filter((x) => picked.has(x.id) && x.isGroup)) {
+			const left = db.prepare('select count(*) as n from categories where parent_id = ?').get(g.id) as { n: number };
+			if (kept.has(g.id) || left.n) archive.run(g.id);
+			else del.run(g.id);
+		}
+	})();
+	return out;
+}
+
+/**
  * Two categories become one (2.12.2026: the two people's trees were joined by name, and near-twins are left — «Еда»
  * and «Продукты»): everybody's numbers of `from` are added to `into` month by month, what pointed at it points at
  * `into`, a group's categories move with it, and `from` is gone. Of one kind only: two categories, or two groups.
