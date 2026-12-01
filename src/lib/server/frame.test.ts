@@ -260,6 +260,11 @@ describe('the frame of a month', () => {
 		expect(getFrame(db, '2026-09')).toMatchObject({ source: null, sourceNext: M });
 		expect(copyPlan(db, '2026-09', undefined, '2026-12')).toBe(1);
 		expect(getFrame(db, '2026-09').cells[0]).toMatchObject({ categoryId: fuel, plan: 95000 });
+		// a month that already has a plan keeps it — unless asked to give way to the source
+		expect(copyPlan(db, '2026-09', undefined, M)).toBe(0);
+		expect(copyPlan(db, '2026-09', undefined, M, true)).toBe(1);
+		expect(getFrame(db, '2026-09').cells[0]).toMatchObject({ plan: 70000, planExpr: '600+100' });
+		expect(getFrame(db, '2026-09').planMonths).toEqual(['2026-12', '2026-11', M]);
 		// a plan already typed this month is not overwritten
 		setCell(db, { personId: a.id, month: '2026-11', categoryId: fuel, planExpr: '900' });
 		expect(copyPlan(db, '2026-11')).toBe(0);

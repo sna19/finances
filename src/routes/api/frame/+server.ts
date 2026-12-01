@@ -21,7 +21,7 @@ export async function POST({ request }) {
 	try {
 		if (b.action === 'cell') return json({ cell: setCell(db, b), categoryId: b.categoryId });
 		if (b.action === 'tagcell') return setTagCell(db, b), json(getFrame(db, b.month));
-		if (b.action === 'copyPlan') copyPlan(db, b.month, Number.isInteger(b.personId) ? b.personId : undefined, b.from);
+		if (b.action === 'copyPlan') copyPlan(db, b.month, Number.isInteger(b.personId) ? b.personId : undefined, b.from, b.replace === true);
 		else if (b.action === 'category') saveCategory(db, b);
 		else if (b.action === 'seed') seedCategories(db, b.lang);
 		else if (b.action === 'merge') mergeCategories(db, b.id, b.into);

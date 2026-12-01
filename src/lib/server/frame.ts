@@ -42,7 +42,7 @@ export function getFrame(db: Database.Database, month: string) {
 	const sourceNext = (db.prepare('select min(month) as m from category_months where month > ? and plan is not null').get(month) as { m: string | null }).m;
 	// 3.12.2026, the planner folded into the categories: the tags on them, and the future expenses due this month
 	const due = goals.filter((g) => !g.done && nextDue(g, month) === month).map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId, categoryId: g.categoryId ?? null }));
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income') };
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income') };
 }
 
 /** How the family's shared expenses are split between the two; in halves until they say otherwise */
@@ -116,9 +116,10 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 /**
  * A month's frame into this one: plans only, and only where this month has none yet. The source is the month given
  * (any other month — an earlier or a later one: owner 3.12.2026, «выставил суммы в декабре; как применить их к
- * ноябрю?»), or the latest earlier month that has a plan.
+ * ноябрю?»), or the latest earlier month that has a plan. `replace` — the plans this month already has give way to
+ * the source's («ноябрь не пуст, но я хочу всё же взять запланированные суммы»); what the source lacks is not touched.
  */
-export function copyPlan(db: Database.Database, month: string, personId?: number, from?: unknown): number {
+export function copyPlan(db: Database.Database, month: string, personId?: number, from?: unknown, replace = false): number {
 	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
 	const src = isMonth(from) && from !== month ? from : (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
 	if (!src) return 0;
@@ -130,7 +131,7 @@ export function copyPlan(db: Database.Database, month: string, personId?: number
 		.all(...(personId ? [src, personId] : [src])) as { id: number; pid: number; planExpr: string | null; plan: number; off?: number }[];
 	const put = db.prepare(
 		`insert into category_months (category_id, person_id, month, plan_expr, plan, off) values (?, ?, ?, ?, ?, ?)
-		 on conflict (category_id, person_id, month) do update set plan_expr = excluded.plan_expr, plan = excluded.plan, off = excluded.off where category_months.plan is null`
+		 on conflict (category_id, person_id, month) do update set plan_expr = excluded.plan_expr, plan = excluded.plan, off = excluded.off ${replace ? '' : 'where category_months.plan is null'}`
 	);
 	// what is paid once in several months: only in a month it falls in, from the last time each person planned it
 	// from a later month there is no «last time» behind: what that month itself holds is taken

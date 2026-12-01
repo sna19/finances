@@ -45,6 +45,7 @@
 		money: { personId: number; income: number; received: number; charged: number; settled: number; future: number }[];
 		source: string | null;
 		sourceNext: string | null;
+		planMonths: string[];
 		split: Split;
 		tags: Tag[];
 		catTags: Record<number, number[]>;
@@ -336,6 +337,14 @@
 		} catch (e) {
 			return (e as Error).message;
 		}
+	}
+	// the plan of any month taken into this one, by choice (owner 3.12.2026: «хочу выбрать месяц, откуда взять»)
+	let taking = $state(false);
+	let takeFrom = $state('');
+	let takeReplace = $state(false);
+	async function takePlan() {
+		if (!takeFrom) return;
+		if (await act({ action: 'copyPlan', from: takeFrom, replace: takeReplace, ...(ui.view === 'all' ? {} : { personId: ui.view }) })) taking = false;
 	}
 	let tagDraft = $state('');
 	let mergeInto = $state<number | ''>('');
@@ -688,6 +697,7 @@
 		<div class="toolsrow">
 			<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
 			{#if notNowCount || showAll}<button class="allbtn" class:on={showAll} aria-pressed={showAll} onclick={toggleAll}>{t('cat.all')}{#if notNowCount && !showAll}&nbsp;· {notNowCount}{/if}</button>{/if}
+			{#if data.planMonths.length}<button class="allbtn" onclick={() => ((takeFrom = data!.planMonths.find((m) => m < ui.month) ?? data!.planMonths[0]), (takeReplace = false), (taking = true))}>{t('frame.take')}</button>{/if}
 			<span class="modes">
 				<button class:on={mode === 'pick'} aria-pressed={mode === 'pick'} onclick={() => setMode('pick')}>{t('cat.pick')}</button>
 				<button class:on={mode === 'sort'} aria-pressed={mode === 'sort'} onclick={() => setMode('sort')}>{t('cat.sort')}</button>
@@ -803,6 +813,20 @@
 			{#each shown as f (f.personId)}{@render block(f)}{/each}
 		</div>
 	{/if}
+{/if}
+
+{#if taking && data}
+	<div class="backdrop" role="presentation" onclick={() => (taking = false)}></div>
+	<div class="sheet" role="dialog" aria-label={t('frame.take')}>
+		<header><b>{t('frame.take')} <HelpIcon topic="frame.take" size={16} /></b><button class="link" onclick={() => (taking = false)}>{t('cancel')}</button></header>
+		<label class="lbl" for="takefrom">{t('frame.take.from')}</label>
+		<select id="takefrom" bind:value={takeFrom}>
+			{#each data.planMonths as m (m)}<option value={m}>{monthName(m)}</option>{/each}
+		</select>
+		<label class="check"><input type="checkbox" bind:checked={takeReplace} /> {t('frame.take.replace')}</label>
+		<p class="note">{takeReplace ? t('frame.take.hint.replace') : t('frame.take.hint.fill')} {ui.view === 'all' ? t('frame.take.both') : `${t('frame.take.one')} ${person(ui.view as number)?.name}.`}</p>
+		<button class="primary" onclick={takePlan}>{t('frame.take.go')} {monthName(ui.month)}</button>
+	</div>
 {/if}
 
 {#if more}
