@@ -83,6 +83,26 @@ export function planTotals(items: PlanItem[], people: number[]): PlanTotals {
 	return out;
 }
 
+/**
+ * How the list can be put in order (owner 2.12.2026: «перетаскивать — ручная сортировка, а можно и по суммам или
+ * другим метрикам»): by hand — as dragged; by sum — the largest first; by day; by name; by who pays — the undivided
+ * first. In every order but the manual one what is paid goes to the end.
+ */
+export const SORTS = ['manual', 'amount', 'day', 'name', 'who'] as const;
+export type Sort = (typeof SORTS)[number];
+const whoRank = (i: PlanItem) => (i.who === 'none' ? 0 : i.who === 'split' ? 1 : i.who === 'parts' ? 2 : 3 + (i.personId ?? 0));
+export function planSort(mode: Sort, locale = 'ru'): (a: PlanItem, b: PlanItem) => number {
+	const entered = (a: PlanItem, b: PlanItem) => a.sortOrder - b.sortOrder || a.id - b.id;
+	if (mode === 'manual') return entered;
+	const by: Record<Exclude<Sort, 'manual'>, (a: PlanItem, b: PlanItem) => number> = {
+		amount: (a, b) => (b.amount ?? 0) - (a.amount ?? 0),
+		day: (a, b) => (a.day ?? 99) - (b.day ?? 99),
+		name: (a, b) => a.name.localeCompare(b.name, locale),
+		who: (a, b) => whoRank(a) - whoRank(b) || (b.amount ?? 0) - (a.amount ?? 0)
+	};
+	return (a, b) => Number(a.done) - Number(b.done) || by[mode](a, b) || entered(a, b);
+}
+
 /** The order of a list: what is still ahead first, by its day (the undated last), then as entered */
 export function planOrder(a: PlanItem, b: PlanItem) {
 	return Number(a.done) - Number(b.done) || (a.day ?? 99) - (b.day ?? 99) || a.sortOrder - b.sortOrder || a.id - b.id;

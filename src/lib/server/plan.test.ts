@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { planOrder, planTotals, sharesOf, type PlanItem } from '../plan.js';
+import { planOrder, planSort, planTotals, sharesOf, type PlanItem } from '../plan.js';
 import { InputError, listPeople } from './budget.js';
 import { openDb } from './db.js';
 import { saveGoal } from './goals.js';
-import { addItem, deleteItem, editItem, getPlan, takeRepeating } from './plan.js';
+import { addItem, deleteItem, editItem, getPlan, orderItems, setGroupOrder, takeRepeating } from './plan.js';
 
 const it0 = (over: Partial<PlanItem>): PlanItem => ({ id: 1, month: '2026-12', name: 'x', amountExpr: null, amount: 0, who: 'split', personId: null, shareExpr: null, share: null, categoryId: null, tags: [], day: null, done: false, repeat: false, goalId: null, note: null, sortOrder: 1, ...over });
 
@@ -32,6 +32,24 @@ describe('a planned payment and who pays it', () => {
 	it('the list: what is ahead first, by its day; the paid at the end', () => {
 		const list = [it0({ id: 1, day: 20 }), it0({ id: 2, done: true, day: 1 }), it0({ id: 3 }), it0({ id: 4, day: 5 })];
 		expect(list.sort(planOrder).map((i) => i.id)).toEqual([4, 1, 3, 2]);
+	});
+});
+
+describe('the orders of the list', () => {
+	const list = () => [
+		it0({ id: 1, name: 'Б', amount: 300, sortOrder: 2, who: 'person', personId: 1 }),
+		it0({ id: 2, name: 'А', amount: 900, sortOrder: 1, done: true, day: 3 }),
+		it0({ id: 3, name: 'В', amount: 500, sortOrder: 3, who: 'none', day: 20 }),
+		it0({ id: 4, name: 'Г', amount: 700, sortOrder: 4, day: 5 })
+	];
+	const ids = (mode: Parameters<typeof planSort>[0]) => list().sort(planSort(mode)).map((i) => i.id);
+	it('by hand — as dragged, the paid where they were put', () => expect(ids('manual')).toEqual([2, 1, 3, 4]));
+	it('by a measure — the paid at the end', () => {
+		expect(ids('amount')).toEqual([4, 3, 1, 2]);
+		expect(ids('day')).toEqual([4, 3, 1, 2]);
+		expect(ids('name')).toEqual([1, 3, 4, 2]);
+		// the undivided first, then halves, then a person's
+		expect(ids('who')).toEqual([3, 4, 1, 2]);
 	});
 });
 
@@ -119,5 +137,20 @@ describe('the planner on the server', () => {
 		expect(x.tags).toHaveLength(1);
 		expect(() => addItem(db, { month: '2027-03', name: 'x', expr: '1', categoryId: 999 })).toThrow(InputError);
 		expect(editItem(db, x.id, { categoryId: null }).categoryId).toBeNull();
+	});
+	it('a drag is kept: the rows of a month in their order, the groups in theirs', () => {
+		const { db } = setup();
+		const [a, b, c] = ['один', 'два', 'три'].map((name) => addItem(db, { month: '2026-12', name, expr: '10' }).id);
+		orderItems(db, '2026-12', [c, a, b]);
+		expect(getPlan(db, '2026-12').items.map((i) => i.id)).toEqual([c, a, b]);
+		// a row of another month is not touched by this month's order
+		const other = addItem(db, { month: '2027-01', name: 'x', expr: '1' });
+		orderItems(db, '2026-12', [other.id, b, a, c]);
+		expect(getPlan(db, '2027-01').items[0].sortOrder).toBe(other.sortOrder);
+		expect(() => orderItems(db, '2026-12', ['a'])).toThrow(InputError);
+		expect(getPlan(db, '2026-12').groupOrder).toEqual([]);
+		setGroupOrder(db, ['машина', '', 'дом', 'машина']);
+		expect(getPlan(db, '2026-12').groupOrder).toEqual(['машина', '', 'дом']);
+		expect(() => setGroupOrder(db, 'x')).toThrow(InputError);
 	});
 });

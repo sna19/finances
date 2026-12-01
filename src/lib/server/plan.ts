@@ -40,7 +40,30 @@ export function getPlan(db: Database.Database, month: string) {
 	// each one's balance of the month, when the month's balance is kept: the plan is held against it
 	const lines = monthLines(db, month);
 	const balances = lines.length ? Object.fromEntries(people.map((p) => [p.id, personBalance(p.id, lines).balance])) : null;
-	return { month, people, items, goals, repeat: repeating(db, month, items), categories: listCategories(db).filter((c) => !c.archived), tags: listTags(db), balances };
+	return { month, people, items, goals, repeat: repeating(db, month, items), categories: listCategories(db).filter((c) => !c.archived), tags: listTags(db), balances, groupOrder: groupOrder(db) };
+}
+
+/** The groups in the order they were dragged into: their keys (a group's name in lower case), the same in every month */
+export function groupOrder(db: Database.Database): string[] {
+	const r = db.prepare(`select value from settings where key = 'planGroupOrder'`).get() as { value: string } | undefined;
+	try {
+		const v = r ? JSON.parse(r.value) : [];
+		return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+export function setGroupOrder(db: Database.Database, keys: unknown) {
+	if (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string') || keys.length > 500) throw new InputError('Порядок групп — список названий');
+	db.prepare(`insert into settings (key, value) values ('planGroupOrder', ?) on conflict (key) do update set value = excluded.value`).run(JSON.stringify([...new Set(keys as string[])]));
+}
+
+/** The month's payments in the order given: the ids as they now stand, top to bottom */
+export function orderItems(db: Database.Database, month: unknown, ids: unknown) {
+	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
+	if (!Array.isArray(ids) || ids.some((x) => !Number.isInteger(x))) throw new InputError('Порядок — список платежей');
+	const set = db.prepare('update plan_items set sort_order = ? where id = ? and month = ?');
+	db.transaction(() => (ids as number[]).forEach((id, i) => set.run(i + 1, id, month)))();
 }
 
 /** The repeating payments of the latest earlier month that this month does not have yet (by name) */

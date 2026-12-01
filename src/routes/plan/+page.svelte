@@ -10,18 +10,19 @@
 	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
+	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import Money from '#lib/Money.svelte';
 	import MoneyInput from '#lib/MoneyInput.svelte';
 	import { api, ui } from '#lib/ui.svelte.js';
 	import { isMonth } from '#lib/money.js';
-	import { planOrder, planTotals, sharesOf, type PlanItem } from '#lib/plan.js';
-	import { byGroup, foldStore, pathOf } from '#lib/groups.js';
+	import { planSort, planTotals, sharesOf, SORTS, type PlanItem, type Sort } from '#lib/plan.js';
+	import { byGroup, foldStore, groupOf, NO_GROUP, pathOf } from '#lib/groups.js';
 	import { tagSums, type Tag } from '#lib/tags.js';
 	import type { Category } from '#lib/frame.js';
 	import { colorOf } from '#lib/palette.js';
-	import { monthName, t } from '#lib/i18n.svelte.js';
+	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 
 	/**
 	 * The month's planner in two steps (owner 2.12.2026: «нужно собрать сначала расходы, а потом разделить оплату на
@@ -43,6 +44,7 @@
 		categories: Category[];
 		tags: Tag[];
 		balances: Record<number, number> | null;
+		groupOrder: string[];
 	}
 	type Pick = number | 'split' | 'parts' | 'none';
 	let month = $state(ui.month);
@@ -64,8 +66,100 @@
 	const cats = $derived(data?.categories ?? []);
 	const totals = $derived(planTotals(data?.items ?? [], ids));
 	const sums = $derived(tagSums(data?.items ?? []));
-	const shown = $derived((data?.items ?? []).filter((i) => only === 'all' || (only === 'none' ? i.who === 'none' : i.tags.includes(only))).sort(planOrder));
-	const groups = $derived(byGroup(shown, cats));
+	// the order: by hand (dragged), or by a measure; the groups follow — by hand, by their sums, by their names
+	let sort = $state<Sort>('manual');
+	const shown = $derived.by(() => {
+		const list = (data?.items ?? []).filter((i) => only === 'all' || (only === 'none' ? i.who === 'none' : i.tags.includes(only)));
+		// by hand the list stands as the items do: a drag moves them there before it is saved
+		return sort === 'manual' ? list : list.sort(planSort(sort, i18n.locale));
+	});
+	const groups = $derived.by(() => {
+		const gs = byGroup(shown, cats);
+		const last = (k: string) => Number(k === NO_GROUP);
+		if (sort === 'amount') return gs.sort((a, b) => last(a.key) - last(b.key) || b.total - a.total);
+		if (sort === 'name') return gs.sort((a, b) => last(a.key) - last(b.key) || a.name.localeCompare(b.name, i18n.locale));
+		const at = (k: string) => {
+			const i = (data?.groupOrder ?? []).indexOf(k);
+			return i < 0 ? 1e6 + last(k) : i;
+		};
+		return gs.sort((a, b) => at(a.key) - at(b.key));
+	});
+	const canDrag = $derived(sort === 'manual' && only === 'all');
+	function setSort(v: Sort) {
+		sort = v;
+		try {
+			localStorage.setItem('finances-plan-sort', v);
+		} catch {
+			/* ignore */
+		}
+	}
+
+	// ── dragging: a row within its group or into another, a group among the groups ─────────────────────────
+	const keyOf = (i: PlanItem) => groupOf(i.categoryId, cats)?.key ?? NO_GROUP;
+	let drag = $state<{ kind: 'item' | 'group'; id: number | string; lastY: number; over: string | null } | null>(null);
+	function grab(e: PointerEvent, kind: 'item' | 'group', id: number | string) {
+		e.preventDefault();
+		drag = { kind, id, lastY: e.clientY, over: null };
+		document.body.style.userSelect = 'none';
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', drop);
+		window.addEventListener('pointercancel', drop);
+	}
+	function move(e: PointerEvent) {
+		if (!drag || !data) return;
+		const down = e.clientY > drag.lastY;
+		drag.lastY = e.clientY;
+		if (e.clientY < 90) window.scrollBy(0, -14);
+		else if (e.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
+		const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+		const sec = el?.closest<HTMLElement>('[data-group]');
+		if (!sec) return;
+		const passed = (r: DOMRect) => (down ? e.clientY > r.top + r.height / 2 : e.clientY < r.top + r.height / 2);
+		if (drag.kind === 'group') {
+			const key = sec.dataset.group!;
+			if (key === drag.id || !passed(sec.getBoundingClientRect())) return;
+			const order = groups.map((g) => g.key).filter((k) => k !== drag!.id);
+			order.splice(order.indexOf(key) + (down ? 1 : 0), 0, drag.id as string);
+			data.groupOrder = order;
+			return;
+		}
+		const me = data.items.find((i) => i.id === drag!.id);
+		if (!me) return;
+		// over another group: it is marked, and takes the row when the finger lets go
+		drag.over = sec.dataset.group !== keyOf(me) ? sec.dataset.group! : null;
+		const row = el?.closest<HTMLElement>('[data-item]');
+		const tid = row ? Number(row.dataset.item) : NaN;
+		if (drag.over !== null || !row || tid === me.id || !passed(row.getBoundingClientRect())) return;
+		const list = data.items.filter((i) => i.id !== me.id);
+		list.splice(list.findIndex((i) => i.id === tid) + (down ? 1 : 0), 0, me);
+		data.items = list;
+	}
+	async function drop() {
+		window.removeEventListener('pointermove', move);
+		window.removeEventListener('pointerup', drop);
+		window.removeEventListener('pointercancel', drop);
+		document.body.style.userSelect = '';
+		const d = drag;
+		drag = null;
+		if (!d || !data) return;
+		try {
+			if (d.kind === 'group') return void (await api('/api/plan', { action: 'groups', keys: data.groupOrder }));
+			if (d.over !== null) {
+				// into the other group: under its own category of that name (the same person's tree first), at its end
+				const me = data.items.find((i) => i.id === d.id)!;
+				const tops = cats.filter((c) => c.parentId === null && c.name.trim().toLowerCase() === d.over);
+				const mine = cats.find((c) => c.id === me.categoryId)?.personId;
+				const categoryId = d.over === NO_GROUP ? null : ((tops.find((c) => c.personId === mine) ?? tops[0])?.id ?? null);
+				data.items = [...data.items.filter((i) => i.id !== me.id), { ...me, categoryId }];
+				await api('/api/plan', { action: 'edit', id: me.id, categoryId });
+			}
+			await api('/api/plan', { action: 'order', month, ids: data.items.map((i) => i.id) });
+			problem = null;
+		} catch (e) {
+			problem = (e as Error).message;
+			await load();
+		}
+	}
 	const person = (id: number | null) => data?.people.find((p) => p.id === id);
 	const tint = (p: Person | undefined) => (p ? colorOf(p.color)[ui.dark ? 'dark' : 'light'] : 'var(--muted)');
 	const tagName = (id: number) => data?.tags.find((x) => x.id === id)?.name ?? '';
@@ -92,6 +186,12 @@
 	}
 	onMount(() => {
 		closed = folds.read();
+		try {
+			const v = localStorage.getItem('finances-plan-sort') as Sort | null;
+			if (v && SORTS.includes(v)) sort = v;
+		} catch {
+			/* ignore */
+		}
 		const m = page.url.searchParams.get('m');
 		load(isMonth(m) ? m : ui.month);
 	});
@@ -178,7 +278,7 @@
 	<span class="who" class:small class:ask={v === 'none'} role="radiogroup" aria-label={t('plan.who')}>
 		<button type="button" role="radio" aria-checked={v === 'split'} class:on={v === 'split'} onclick={() => setWho(i, 'split')} title={t('plan.split')}><span class="half"></span>{small ? '½' : t('plan.split')}</button>
 		{#each data?.people ?? [] as p (p.id)}
-			<button type="button" role="radio" aria-checked={v === p.id} class:on={v === p.id} style:--c={tint(p)} onclick={() => setWho(i, p.id)}><span class="dot"></span>{p.name}</button>
+			<button type="button" role="radio" aria-checked={v === p.id} class:on={v === p.id} style:--c={tint(p)} title={p.name} aria-label={p.name} onclick={() => setWho(i, p.id)}><span class="dot"></span>{small ? [...p.name][0] : p.name}</button>
 		{/each}
 		{#if ids.length === 2}<button type="button" role="radio" aria-checked={v === 'parts'} class:on={v === 'parts'} onclick={() => setWho(i, 'parts')} title={t('plan.parts')} aria-label={t('plan.parts')}>{small ? '÷' : t('plan.parts')}</button>{/if}
 	</span>
@@ -195,7 +295,8 @@
 
 {#snippet row(i: PlanItem)}
 	{@const sh = sharesOf(i, ids)}
-	<li class="item" class:done={i.done}>
+	<li class="item" class:done={i.done} class:sortable={canDrag} class:dragging={drag?.kind === 'item' && drag.id === i.id} data-item={i.id}>
+		{#if canDrag}<span class="grip" role="button" tabindex="-1" aria-label="{t('plan.drag')}: {i.name}" title={t('plan.drag')} onpointerdown={(e) => grab(e, 'item', i.id)}><GripVertical size={16} /></span>{/if}
 		<button class="check" role="checkbox" aria-checked={i.done} aria-label="{t('plan.paid')}: {i.name}" onclick={() => change(i.id, { done: !i.done })}>{#if i.done}<Check size={15} />{/if}</button>
 		<input class="name" value={i.name} placeholder={t('plan.what')} aria-label={t('plan.what')} onchange={(e) => change(i.id, { name: e.currentTarget.value })} />
 		<button class="more" aria-label="{t('plan.more')}: {i.name}" onclick={() => openMore(i)}><Ellipsis size={16} /></button>
@@ -297,16 +398,25 @@
 				{/each}
 				<HelpIcon topic="plan.tags" size={16} />
 			</div>
+			<span class="sortbox">
+				<select value={sort} aria-label={t('plan.sort')} onchange={(e) => setSort(e.currentTarget.value as Sort)}>
+					{#each SORTS as m (m)}<option value={m}>{t(`sort.${m}` as Key)}</option>{/each}
+				</select>
+				<HelpIcon topic="plan.order" size={16} />
+			</span>
 			<button class="foldall" onclick={foldAll}>{groups.every((g) => closed.includes(g.key)) ? t('fold.open') : t('fold.close')}</button>
 		</div>
 		{#each groups as g (g.key)}
 			{@const shut = closed.includes(g.key)}
-			<section class="card list" class:shut>
-				<button class="ghead" aria-expanded={!shut} onclick={() => fold(g.key)}>
-					<span class="chev"><ChevronDown size={16} /></span>
-					<span class="gname">{g.name || t('plan.nogroup')} <small>{g.items.length}</small></span>
-					<b><Money value={g.total} /></b>
-				</button>
+			<section class="card list" class:shut data-group={g.key} class:dragging={drag?.kind === 'group' && drag.id === g.key} class:target={drag?.over === g.key}>
+				<div class="grow">
+					{#if canDrag && groups.length > 1}<span class="grip" role="button" tabindex="-1" aria-label="{t('plan.drag')}: {g.name || t('plan.nogroup')}" title={t('plan.drag')} onpointerdown={(e) => grab(e, 'group', g.key)}><GripVertical size={16} /></span>{/if}
+					<button class="ghead" aria-expanded={!shut} onclick={() => fold(g.key)}>
+						<span class="chev"><ChevronDown size={16} /></span>
+						<span class="gname">{g.name || t('plan.nogroup')} <small>{g.items.length}</small></span>
+						<b><Money value={g.total} /></b>
+					</button>
+				</div>
 				{#if !shut}
 					<ul>{#each g.items as i (i.id)}{@render row(i)}{/each}</ul>
 				{/if}
@@ -641,10 +751,62 @@
 	}
 	.tools {
 		display: flex;
-		align-items: flex-start;
+		flex-wrap: wrap;
+		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
 		margin: 0 2px 10px;
+	}
+	.filters {
+		flex-basis: 100%;
+	}
+	.sortbox {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.sortbox select {
+		width: auto;
+		min-height: 34px;
+		padding: 0 8px;
+		background: var(--surface);
+		font-size: 13px;
+	}
+	/* the handle a row or a group is dragged by: a finger on it does not scroll the page */
+	.grip {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 36px;
+		color: var(--muted);
+		cursor: grab;
+		touch-action: none;
+	}
+	.grow {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+	.grow .ghead {
+		flex: 1;
+	}
+	.item.sortable {
+		grid-template-columns: 22px 28px minmax(0, 1fr) 26px;
+	}
+	.item.sortable .pay,
+	.item.sortable .facts {
+		grid-column: 3 / 5;
+	}
+	.dragging {
+		position: relative;
+		z-index: 2;
+		background: var(--surface);
+		box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+		border-radius: 10px;
+	}
+	.list.target {
+		box-shadow: inset 0 0 0 2px var(--accent);
 	}
 	.foldall {
 		flex: none;
@@ -778,9 +940,9 @@
 	.pay {
 		grid-column: 2 / 4;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 7.4em;
+		grid-template-columns: minmax(0, 1fr) 6.8em;
 		align-items: center;
-		gap: 6px;
+		gap: 4px;
 	}
 	.amount {
 		font-size: 17px;
