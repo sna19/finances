@@ -3,10 +3,11 @@ import { personBalance } from '../balance.js';
 import { dueIn, EVERY, STARTER, type Category, type Cell } from '../frame.js';
 import { evalAmount, isMonth } from '../money.js';
 import { InputError, listPeople, monthLines } from './budget.js';
-import { goalsTotal } from '../goals.js';
+import { goalsTotal, nextDue } from '../goals.js';
 import { DEFAULT_SPLIT, isSplit, type Split } from '../shared.js';
 import { listGoals } from './goals.js';
 import { moveCellComments } from './comments.js';
+import { dropTags, listTags, setTags, tagsOf } from './tags.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
@@ -16,7 +17,7 @@ const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGro
 
 export const listCategories = (db: Database.Database) => (db.prepare(`${CAT} order by sort_order, id`).all() as Raw[]).map(cat);
 export const monthCells = (db: Database.Database, month: string) =>
-	db.prepare(`select category_id as categoryId, person_id as personId, plan_expr as planExpr, plan, fact_expr as factExpr, fact from category_months where month = ?`).all(month) as Cell[];
+	(db.prepare(`select category_id as categoryId, person_id as personId, plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off from category_months where month = ?`).all(month) as (Omit<Cell, 'paid' | 'off'> & { paid: number; off: number })[]).map((c): Cell => ({ ...c, paid: !!c.paid, off: !!c.off }));
 
 /**
  * The month's frame as the screen needs it: categories, the month's numbers, and from the month's balance — each
@@ -37,7 +38,9 @@ export function getFrame(db: Database.Database, month: string) {
 		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed, settled, future };
 	});
 	const source = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, split: getSplit(db) };
+	// 3.12.2026, the planner folded into the categories: the tags on them, and the future expenses due this month
+	const due = goals.filter((g) => !g.done && nextDue(g, month) === month).map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId, categoryId: g.categoryId ?? null }));
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due };
 }
 
 /** How the family's shared expenses are split between the two; in halves until they say otherwise */
@@ -77,8 +80,9 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 	const c = category(db, b.categoryId);
 	const pid = person(db, b.personId);
 	if (c.isGroup) throw new InputError('Сумма ставится у категории, не у группы');
-	const cur = db.prepare('select plan_expr as planExpr, plan, fact_expr as factExpr, fact from category_months where category_id = ? and person_id = ? and month = ?').get(c.id, pid, b.month) as Omit<Cell, 'categoryId' | 'personId'> | undefined;
-	const next = { planExpr: cur?.planExpr ?? null, plan: cur?.plan ?? null, factExpr: cur?.factExpr ?? null, fact: cur?.fact ?? null };
+	const cur = db.prepare('select plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off from category_months where category_id = ? and person_id = ? and month = ?').get(c.id, pid, b.month) as (Omit<Cell, 'categoryId' | 'personId' | 'paid' | 'off'> & { paid: number; off: number }) | undefined;
+	const next = { planExpr: cur?.planExpr ?? null, plan: cur?.plan ?? null, factExpr: cur?.factExpr ?? null, fact: cur?.fact ?? null, paid: cur?.paid ? 1 : 0, off: cur?.off ? 1 : 0 };
+	if (b.off !== undefined) next.off = b.off ? 1 : 0;
 	for (const k of ['plan', 'fact'] as const) {
 		const typed = b[`${k}Expr`];
 		if (typed === undefined) continue;
@@ -88,15 +92,23 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 		next[`${k}Expr`] = text || null;
 		next[k] = value;
 	}
+	// the tick «paid»: what was planned is what was spent, unless a fact is already typed
+	if (b.paid !== undefined) {
+		next.paid = b.paid ? 1 : 0;
+		if (b.paid && next.fact === null && next.plan !== null) {
+			next.fact = next.plan;
+			next.factExpr = next.planExpr;
+		}
+	}
 	if (next.plan === null && next.fact === null) {
 		db.prepare('delete from category_months where category_id = ? and person_id = ? and month = ?').run(c.id, pid, b.month);
 		return null;
 	}
 	db.prepare(
-		`insert into category_months (category_id, person_id, month, plan_expr, plan, fact_expr, fact) values (@id, @pid, @month, @planExpr, @plan, @factExpr, @fact)
-		 on conflict (category_id, person_id, month) do update set plan_expr = @planExpr, plan = @plan, fact_expr = @factExpr, fact = @fact, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+		`insert into category_months (category_id, person_id, month, plan_expr, plan, fact_expr, fact, paid, off) values (@id, @pid, @month, @planExpr, @plan, @factExpr, @fact, @paid, @off)
+		 on conflict (category_id, person_id, month) do update set plan_expr = @planExpr, plan = @plan, fact_expr = @factExpr, fact = @fact, paid = @paid, off = @off, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
 	).run({ id: c.id, pid, month: b.month, ...next });
-	return { categoryId: c.id, personId: pid, ...next };
+	return { categoryId: c.id, personId: pid, ...next, paid: !!next.paid, off: !!next.off };
 }
 
 /** The frame of the latest earlier month into this one: plans only, and only where this month has none yet */
@@ -106,13 +118,13 @@ export function copyPlan(db: Database.Database, month: string, personId?: number
 	if (!src) return 0;
 	const rows = db
 		.prepare(
-			`select m.category_id as id, m.person_id as pid, m.plan_expr as planExpr, m.plan from category_months m join categories c on c.id = m.category_id
+			`select m.category_id as id, m.person_id as pid, m.plan_expr as planExpr, m.plan, m.off from category_months m join categories c on c.id = m.category_id
 			  where m.month = ? and m.plan is not null and c.archived_at is null and c.every <= 1 ${personId ? 'and m.person_id = ?' : ''}`
 		)
-		.all(...(personId ? [src, personId] : [src])) as { id: number; pid: number; planExpr: string | null; plan: number }[];
+		.all(...(personId ? [src, personId] : [src])) as { id: number; pid: number; planExpr: string | null; plan: number; off?: number }[];
 	const put = db.prepare(
-		`insert into category_months (category_id, person_id, month, plan_expr, plan) values (?, ?, ?, ?, ?)
-		 on conflict (category_id, person_id, month) do update set plan_expr = excluded.plan_expr, plan = excluded.plan where category_months.plan is null`
+		`insert into category_months (category_id, person_id, month, plan_expr, plan, off) values (?, ?, ?, ?, ?, ?)
+		 on conflict (category_id, person_id, month) do update set plan_expr = excluded.plan_expr, plan = excluded.plan, off = excluded.off where category_months.plan is null`
 	);
 	// what is paid once in several months: only in a month it falls in, from the last time each person planned it
 	const earlier = db.prepare(`select person_id as pid, plan_expr as planExpr, plan from category_months where category_id = ? and month < ? and plan is not null ${personId ? 'and person_id = ?' : ''} order by month desc`);
@@ -126,7 +138,8 @@ export function copyPlan(db: Database.Database, month: string, personId?: number
 	}
 	let n = 0;
 	db.transaction(() => {
-		for (const r of rows) n += put.run(r.id, r.pid, month, r.planExpr, r.plan).changes;
+		// what was switched off stays switched off, with its sum, until it is switched on
+		for (const r of rows) n += put.run(r.id, r.pid, month, r.planExpr, r.plan, r.off ? 1 : 0).changes;
 	})();
 	return n;
 }
@@ -169,6 +182,7 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 		}
 	}
 	if (b.shared !== undefined) db.prepare('update categories set shared = ? where id = ?').run(b.shared ? 1 : 0, c.id);
+	if (b.tags !== undefined) setTags(db, 'cat', c.id, b.tags);
 	if (b.every !== undefined) {
 		if (c.isGroup || !(EVERY as readonly number[]).includes(b.every as number)) throw new InputError('Как часто: каждый месяц или раз в 2, 3, 4, 6, 12 месяцев');
 		// counted from the month given (the one looked at), or from the one it already had
@@ -182,6 +196,20 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 		db.prepare('update categories set archived_at = ? where id = ? or parent_id = ?').run(at, c.id, c.isGroup ? c.id : -1);
 	}
 	return c.id;
+}
+
+/**
+ * A category's plan of a month divided in halves between the people: what all of them planned together, in equal
+ * parts (the odd agora to the first). The planner's «пополам», now a deed on a category.
+ */
+export function splitPlan(db: Database.Database, categoryId: unknown, month: unknown) {
+	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
+	const c = category(db, categoryId);
+	const people = listPeople(db);
+	const total = (db.prepare('select coalesce(sum(plan), 0) as s from category_months where category_id = ? and month = ?').get(c.id, month) as { s: number }).s;
+	if (!total) throw new InputError('Делить нечего: у категории нет плана в этом месяце');
+	const part = Math.trunc(total / people.length);
+	people.forEach((p, i) => setCell(db, { month, categoryId: c.id, personId: p.id, planExpr: String((part + (i < total - part * people.length ? 1 : 0)) / 100) }));
 }
 
 /**
@@ -230,6 +258,7 @@ export function removeCategories(db: Database.Database, ids: unknown): { deleted
 				out.archived++;
 			} else {
 				db.prepare(`delete from comments where key like ?`).run(`cell:${c.id}:%`);
+				dropTags(db, 'cat', c.id);
 				del.run(c.id);
 				out.deleted++;
 			}

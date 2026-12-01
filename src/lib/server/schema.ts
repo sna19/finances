@@ -119,6 +119,10 @@ export const categoryMonths = sqliteTable(
 		plan: integer(),
 		factExpr: text(),
 		fact: integer(),
+		/** paid as planned (3.12.2026): the tick of the month's payments, kept where the plan is */
+		paid: integer({ mode: 'boolean' }).notNull().default(false),
+		/** switched off for this month (3.12.2026): the plan is kept, not counted — it is not paid this month */
+		off: integer({ mode: 'boolean' }).notNull().default(false),
 		updatedAt: now()
 	},
 	(t) => [primaryKey({ columns: [t.categoryId, t.personId, t.month] }), index('category_months_month').on(t.month)]

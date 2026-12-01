@@ -47,6 +47,10 @@ export interface Cell {
 	plan: number | null;
 	factExpr: string | null;
 	fact: number | null;
+	/** paid as planned: ticked in the month's list */
+	paid?: boolean;
+	/** switched off for this month: the plan is kept but not counted */
+	off?: boolean;
 }
 export interface FrameRow {
 	cat: Category;
@@ -85,7 +89,8 @@ export function personFrame(personId: number, cats: Category[], cells: Cell[]): 
 			.sort(order)
 			.map((cat) => {
 				const c = cell.get(cat.id) ?? null;
-				const plan = c?.plan ?? 0;
+				// switched off for the month: the sum stays typed, the month does not count it
+				const plan = c?.off ? 0 : (c?.plan ?? 0);
 				const fact = c?.fact ?? 0;
 				running += fact;
 				return { cat, cell: c, plan, fact, left: plan - fact, runningFact: running };

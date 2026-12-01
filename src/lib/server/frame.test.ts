@@ -3,7 +3,8 @@ import { dueIn, frameBalance, nextDueMonth, personFrame, STARTER } from '../fram
 import { openDb } from './db.js';
 import { listComments, setComment } from './comments.js';
 import { addLine, InputError, listPeople } from './budget.js';
-import { copyPlan, getFrame, listCategories, mergeCategories, orderCategories, removeCategories, saveCategory, seedCategories, setCell } from './frame.js';
+import { copyPlan, getFrame, listCategories, mergeCategories, orderCategories, removeCategories, saveCategory, seedCategories, setCell, splitPlan } from './frame.js';
+import { movePlan } from './planMove.js';
 
 function setup() {
 	const { sqlite: db } = openDb(':memory:');
@@ -54,10 +55,10 @@ describe('categories', () => {
 		expect(mergeCategories(db, twin, food)).toBe(food);
 		expect(listCategories(db).map((c) => c.name)).toEqual(['Еда', 'Дом']);
 		expect(getFrame(db, M).cells.sort((x, y) => x.personId - y.personId)).toEqual([
-			{ categoryId: food, personId: a.id, planExpr: '1000', plan: 100000, factExpr: '300+200+150', fact: 65000 },
-			{ categoryId: food, personId: b.id, planExpr: null, plan: null, factExpr: '80', fact: 8000 }
+			{ categoryId: food, personId: a.id, planExpr: '1000', plan: 100000, factExpr: '300+200+150', fact: 65000, paid: false, off: false },
+			{ categoryId: food, personId: b.id, planExpr: null, plan: null, factExpr: '80', fact: 8000, paid: false, off: false }
 		]);
-		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: food, personId: b.id, planExpr: '90', plan: 9000, factExpr: null, fact: null }]);
+		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: food, personId: b.id, planExpr: '90', plan: 9000, factExpr: null, fact: null, paid: false, off: false }]);
 		expect((db.prepare('select category_id as c from goals').get() as { c: number }).c).toBe(food);
 	});
 
@@ -163,6 +164,60 @@ describe('the frame of a month', () => {
 		expect(listCategories(db).find((x) => x.id === water)).toMatchObject({ every: 1, anchor: null });
 	});
 
+	it('switched off for a month: the sum is kept and not counted, and goes on switched off until switched on', () => {
+		const { db, a } = setup();
+		const power = saveCategory(db, { name: 'Свет' });
+		const food = saveCategory(db, { name: 'Еда' });
+		setCell(db, { personId: a.id, month: M, categoryId: power, planExpr: '800' });
+		setCell(db, { personId: a.id, month: M, categoryId: food, planExpr: '3000' });
+		expect(setCell(db, { personId: a.id, month: M, categoryId: power, off: true })).toMatchObject({ off: true, plan: 80000 });
+		expect(personFrame(a.id, listCategories(db), getFrame(db, M).cells).plan).toBe(300000);
+		copyPlan(db, '2026-11');
+		const nov = getFrame(db, '2026-11').cells.find((c) => c.categoryId === power)!;
+		expect(nov).toMatchObject({ plan: 80000, off: true });
+		setCell(db, { personId: a.id, month: '2026-11', categoryId: power, off: false });
+		expect(personFrame(a.id, listCategories(db), getFrame(db, '2026-11').cells).plan).toBe(380000);
+	});
+
+	it('the tick «paid» fills the fact with the plan; halves; tags on a category', () => {
+		const { db, a, b } = setup();
+		const water = saveCategory(db, { name: 'Вода' });
+		setCell(db, { personId: a.id, month: M, categoryId: water, planExpr: '300+101' });
+		expect(setCell(db, { personId: a.id, month: M, categoryId: water, paid: true })).toMatchObject({ paid: true, fact: 40100, factExpr: '300+101' });
+		// a fact already typed stays; the tick taken off does not erase it
+		setCell(db, { personId: a.id, month: M, categoryId: water, factExpr: '390' });
+		expect(setCell(db, { personId: a.id, month: M, categoryId: water, paid: false })).toMatchObject({ paid: false, fact: 39000 });
+		splitPlan(db, water, M);
+		expect(getFrame(db, M).cells.map((c) => [c.personId, c.plan]).sort()).toEqual([[a.id, 20050], [b.id, 20050]]);
+		expect(() => splitPlan(db, water, '2026-11')).toThrow(InputError);
+		saveCategory(db, { id: water, tags: ['дом', 'Вода2026'] });
+		const f = getFrame(db, M);
+		expect(f.tags.map((t) => t.name).sort()).toEqual(['Вода2026', 'дом']);
+		expect(f.catTags[water]).toHaveLength(2);
+	});
+
+	it('the planner\'s payments move into the categories once: sums into the plan, names into its comment', () => {
+		const { db, a, b } = setup();
+		const car = saveCategory(db, { isGroup: true, name: 'Машина' });
+		const ins = saveCategory(db, { parentId: car, name: 'Страховка' });
+		setCell(db, { personId: a.id, month: M, categoryId: ins, planExpr: '100' });
+		const add = db.prepare(`insert into plan_items (month, name, amount, who, person_id, share, category_id, done) values (?, ?, ?, ?, ?, ?, ?, ?)`);
+		add.run(M, 'Каско', 320000, 'split', null, null, ins, 1);
+		add.run(M, 'Шины', 180000, 'person', b.id, null, ins, 0);
+		add.run(M, 'Подарок', 30000, 'none', null, null, null, 0);
+		add.run(M, 'Мойка', 5000, 'person', a.id, null, car, 0);
+		expect(movePlan(db)).toEqual({ moved: 2, loose: 2 });
+		expect(movePlan(db)).toBeNull();
+		const f = getFrame(db, M);
+		const cell = (c: number, p: number) => f.cells.find((x) => x.categoryId === c && x.personId === p);
+		expect(cell(ins, a.id)).toMatchObject({ plan: 170000, planExpr: '100+1600' });
+		expect(cell(ins, b.id)).toMatchObject({ plan: 340000, planExpr: '1600+1800', paid: false });
+		const loose = f.categories.find((c) => c.name === 'תכנון')!;
+		expect(cell(loose.id, a.id)).toMatchObject({ plan: 35000 });
+		expect(listComments(db)[`cell:${ins}:${b.id}:${M}:plan`]).toBe('Каско 1600\nШины 1800');
+		expect(listComments(db)[`cell:${loose.id}:${a.id}:${M}:plan`]).toContain('не разделено');
+	});
+
 	it('a new month takes the plan of the last one, not the fact; an archived category keeps its old months', () => {
 		const { db, a } = setup();
 		const fuel = saveCategory(db, { name: 'Топливо' });
@@ -172,7 +227,7 @@ describe('the frame of a month', () => {
 		saveCategory(db, { id: old, archived: true });
 		expect(getFrame(db, '2026-11')).toMatchObject({ source: M, cells: [] });
 		expect(copyPlan(db, '2026-11')).toBe(1);
-		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: fuel, personId: a.id, planExpr: '600+100', plan: 70000, factExpr: null, fact: null }]);
+		expect(getFrame(db, '2026-11').cells).toEqual([{ categoryId: fuel, personId: a.id, planExpr: '600+100', plan: 70000, factExpr: null, fact: null, paid: false, off: false }]);
 		// a plan already typed this month is not overwritten
 		setCell(db, { personId: a.id, month: '2026-11', categoryId: fuel, planExpr: '900' });
 		expect(copyPlan(db, '2026-11')).toBe(0);

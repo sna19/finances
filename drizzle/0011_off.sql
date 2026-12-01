@@ -1,0 +1,1 @@
+ALTER TABLE `category_months` ADD `off` integer DEFAULT false NOT NULL;

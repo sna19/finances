@@ -9,6 +9,8 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Check from '@lucide/svelte/icons/check';
+	import type { Tag } from '#lib/tags.js';
 	import { foldStore } from '#lib/groups.js';
 	import Money from '#lib/Money.svelte';
 	import Comment from '#lib/Comment.svelte';
@@ -42,6 +44,9 @@
 		money: { personId: number; income: number; received: number; charged: number; settled: number; future: number }[];
 		source: string | null;
 		split: Split;
+		tags: Tag[];
+		catTags: Record<number, number[]>;
+		due: { goalId: number; name: string; amount: number; personId: number; categoryId: number | null }[];
 	}
 	let data = $state<Data | null>(null);
 	let problem = $state<string | null>(null);
@@ -95,6 +100,20 @@
 	const person = (id: number) => data?.people.find((p) => p.id === id);
 	// paid once in several months: outside its months the row is switched off — dimmed, with the month it comes next
 	const off = (c: Category) => !dueIn(c, ui.month);
+	/** switched off by hand for this month: the sum stays, the month does not count it (for the one shown, or for both) */
+	const planned = (catId: number) => (data?.cells ?? []).filter((c) => c.categoryId === catId && c.plan && (ui.view === 'all' || c.personId === ui.view));
+	const manualOff = (catId: number) => planned(catId).length > 0 && planned(catId).every((c) => c.off);
+	async function switchOff(catId: number) {
+		const to = !manualOff(catId);
+		for (const c of planned(catId)) {
+			try {
+				const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, personId: c.personId, categoryId: catId, off: to });
+				if (data && cell) data.cells = [...data.cells.filter((x) => x.categoryId !== catId || x.personId !== c.personId), cell];
+			} catch (e) {
+				problem = (e as Error).message;
+			}
+		}
+	}
 	const shortMonth = (m: string) => new Intl.DateTimeFormat(i18n.locale, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1)));
 	// the tree is one for both: the row of groups shows each once and leads to the first block on the screen
 	const jumpGroups = $derived((shown[0]?.groups ?? []).filter((g) => g.group).map((g) => ({ id: g.group!.id, name: g.group!.name })));
@@ -196,6 +215,46 @@
 		if (d.over !== undefined) return void (await act({ action: 'category', id: me.id, parentId: d.over }));
 		if (d.moved) await act({ action: 'order', ids: data.categories.filter((c) => c.parentId === me.parentId).sort(byOrder).map((c) => c.id) });
 	}
+	// ── what the planner did, now here (owner 3.12.2026: «пусть категории будут основным экраном планирования; в нём
+	// будет всё»): the tick «paid», tags with their sums, the future expenses due this month ─────────────────────────
+	const tagsOf = (c: Category) => data?.catTags[c.id] ?? [];
+	const tagName = (id: number) => data?.tags.find((x) => x.id === id)?.name ?? '';
+	let onlyTag = $state<number | null>(null);
+	const hidden = (c: Category) => onlyTag !== null && !tagsOf(c).includes(onlyTag);
+	/** what stands under a tag this month: the plan of everybody, and beside it what is already spent */
+	const tagSum = (id: number) => {
+		const ids = new Set(Object.entries(data?.catTags ?? {}).filter(([, t]) => t.includes(id)).map(([c]) => Number(c)));
+		return (data?.cells ?? []).filter((c) => ids.has(c.categoryId)).reduce((n, c) => ({ plan: n.plan + (c.plan ?? 0), fact: n.fact + (c.fact ?? 0) }), { plan: 0, fact: 0 });
+	};
+	const cellsOf = (catId: number, personId?: number) => (data?.cells ?? []).filter((c) => c.categoryId === catId && (personId === undefined || c.personId === personId) && (c.plan || c.fact));
+	/** paid: every planned number of the row (of the person, or of everybody when both are shown) is ticked */
+	const isPaid = (catId: number, personId?: number) => {
+		const cs = cellsOf(catId, personId);
+		return cs.length > 0 && cs.every((c) => c.paid);
+	};
+	async function togglePaid(catId: number, personId?: number) {
+		const to = !isPaid(catId, personId);
+		for (const c of cellsOf(catId, personId)) {
+			try {
+				const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, personId: c.personId, categoryId: catId, paid: to });
+				if (data && cell) data.cells = [...data.cells.filter((x) => x.categoryId !== catId || x.personId !== c.personId), cell];
+			} catch (e) {
+				problem = (e as Error).message;
+			}
+		}
+	}
+	/** a future expense due this month goes into the plan of its category, for the one who saves for it */
+	const dueLeft = $derived((data?.due ?? []).filter((g) => !g.categoryId || !(comments.map[cellKey(g.categoryId, g.personId, ui.month, 'plan')] ?? '').includes(g.name)));
+	async function takeDue(g: Data['due'][number]) {
+		if (!g.categoryId || data?.categories.find((c) => c.id === g.categoryId)?.isGroup) return void (problem = t('frame.due.nocat'));
+		const cur = data?.cells.find((c) => c.categoryId === g.categoryId && c.personId === g.personId);
+		const typed = [cur?.plan ? (cur.planExpr ?? String(cur.plan / 100)) : '', String(g.amount / 100)].filter(Boolean).join('+');
+		const err = await setCell(g.personId, g.categoryId, { planExpr: typed });
+		if (err) return void (problem = err);
+		const key = cellKey(g.categoryId, g.personId, ui.month, 'plan');
+		await saveComment(key, [comments.map[key], `${g.name} ${g.amount / 100}`].filter(Boolean).join('\n'));
+	}
+	let tagDraft = $state('');
 	let mergeInto = $state<number | ''>('');
 	async function merge() {
 		if (!more || mergeInto === '') return;
@@ -335,7 +394,7 @@
 				<p class="note banner">{t('frame.noplan')} <button onclick={() => act({ action: 'copyPlan', personId: f.personId })}>{t('frame.copy')} {monthName(data.source)}</button></p>
 			{/if}
 			<div class="grid head">
-				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')}</span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
+				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')} <HelpIcon topic="categories.paid" size={15} /></span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
 			</div>
 			{#each f.groups as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
 				<div class="group" data-grp={g.group?.id} class:shut={!!g.group && shut(g.group.id)} class:dragging={!!g.group && drag?.id === g.group.id} class:target={!!g.group && drag?.over === g.group.id}>
@@ -357,15 +416,16 @@
 							</span>
 						</div>
 					{/if}
-					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
+					{#each g.rows.filter((r) => !hidden(r.cat) && (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
 						{@const kp = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
 						{@const kf = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
-						<div class="grid row" class:archived={r.cat.archived} class:off={off(r.cat)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
+						<div class="grid row" class:archived={r.cat.archived} class:off={off(r.cat) || manualOff(r.cat.id)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
 							<span class="ncell">
 								{@render lead(r.cat)}
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
+								{@render marks(r.cat, f.personId)}
 							</span>
 							<Comment text={comments.map[kp]} onSave={(x) => saveComment(kp, x)}><AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment>
 							<Comment text={comments.map[kf]} onSave={(x) => saveComment(kf, x)}><AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment>
@@ -397,6 +457,15 @@
 		<span class="grip" role="button" tabindex="-1" aria-label="{t('plan.drag')}: {c.name}" title={t('plan.drag')} onpointerdown={(e) => grab(e, c.id)}><GripVertical size={16} /></span>
 	{:else if mode === 'pick'}
 		<input type="checkbox" class="pick" checked={picked.includes(c.id)} aria-label={c.name} onchange={() => pick(c)} />
+	{/if}
+{/snippet}
+
+{#snippet marks(c: Category, personId: number | undefined)}
+	{#if manualOff(c.id)}<button class="ev offb" title={t('cat.off.on')} onclick={() => switchOff(c.id)}>{t('cat.off')}</button>{/if}
+	{#each tagsOf(c) as tg (tg)}<button class="tg" onclick={() => (onlyTag = onlyTag === tg ? null : tg)}>#{tagName(tg)}</button>{/each}
+	{#if cellsOf(c.id, personId).length}
+		{@const done = isPaid(c.id, personId)}
+		<button class="paid" class:on={done} role="checkbox" aria-checked={done} aria-label="{t('cat.paid')}: {c.name}" title={t('cat.paid')} onclick={() => togglePaid(c.id, personId)}>{#if done}<Check size={13} />{/if}</button>
 	{/if}
 {/snippet}
 
@@ -443,15 +512,16 @@
 							</span>
 						</div>
 					{/if}
-					{#each g.rows.filter((r) => (!g.group || !shut(g.group.id)) && (!onlyUsed || r.cells.some((c) => c && (c.plan || c.fact || c.cell)))) as r (r.cat.id)}
+					{#each g.rows.filter((r) => !hidden(r.cat) && (!g.group || !shut(g.group.id)) && (!onlyUsed || r.cells.some((c) => c && (c.plan || c.fact || c.cell)))) as r (r.cat.id)}
 						{@const plans = r.cells.map((c) => c?.plan ?? 0)}
 						{@const facts = r.cells.map((c) => c?.fact ?? 0)}
-						<div class="bg row" class:archived={r.cat.archived} class:off={off(r.cat)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
+						<div class="bg row" class:archived={r.cat.archived} class:off={off(r.cat) || manualOff(r.cat.id)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
 							<span class="ncell">
 								{@render lead(r.cat)}
 								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
 								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
+								{@render marks(r.cat, undefined)}
 							</span>
 							{#each frames as f, i (f.personId)}
 								{@const k = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
@@ -515,6 +585,23 @@
 			</div>
 		{:else if mode === 'sort'}
 			<p class="note sorthint">{t('cat.sort.hint')}</p>
+		{/if}
+		{#if dueLeft.length}
+			<div class="strip">
+				<span class="muted">{t('frame.due')} <HelpIcon topic="categories.due" size={15} /></span>
+				{#each dueLeft as g (g.goalId)}
+					<button style:--c={tint(person(g.personId))} onclick={() => takeDue(g)}><span class="dot"></span>{g.name} · <Money value={g.amount} cents="auto" /> <b>+</b></button>
+				{/each}
+			</div>
+		{/if}
+		{#if data.tags.some((x) => Object.values(data!.catTags).some((t) => t.includes(x.id)))}
+			<div class="strip">
+				<HelpIcon topic="categories.tags" size={15} />
+				{#each data.tags.filter((x) => Object.values(data!.catTags).some((t) => t.includes(x.id))) as tg (tg.id)}
+					{@const sm = tagSum(tg.id)}
+					<button class:on={onlyTag === tg.id} onclick={() => (onlyTag = onlyTag === tg.id ? null : tg.id)}>#{tg.name} <Money value={sm.fact || sm.plan} cents="none" /></button>
+				{/each}
+			</div>
 		{/if}
 		{#if jumpGroups.length > 1}
 			<nav class="jump" aria-label={t('frame.jump')}>
@@ -597,6 +684,16 @@
 		{/if}
 		<label class="check"><input type="checkbox" checked={shared(c)} disabled={byGroup(c)} onchange={(e) => change({ shared: e.currentTarget.checked })} /> {byGroup(c) ? t('cat.shared.byGroup') : t('cat.shared')}</label>
 		{#if !c.isGroup}
+			<label class="lbl" for="ctags">{t('plan.tagsLabel')}</label>
+			<input id="ctags" list="cattags" autocomplete="off" placeholder={t('plan.tagAdd')} value={tagsOf(c).map(tagName).join(' ')} onchange={(e) => change({ tags: e.currentTarget.value.split(/[\s,]+/).map((x) => x.replace(/^#/, '')).filter(Boolean) })} />
+			<datalist id="cattags">{#each data?.tags ?? [] as tg (tg.id)}<option value={tg.name}></option>{/each}</datalist>
+			{#if (data?.people.length ?? 0) > 1 && cellsOf(c.id).some((x) => x.plan)}
+				<button class="pill" onclick={() => act({ action: 'half', categoryId: c.id })}>{t('cat.half')}</button>
+			{/if}
+			{#if planned(c.id).length}
+				<button class="pill" onclick={() => switchOff(c.id)}>{manualOff(c.id) ? t('cat.off.on') : t('cat.off.do')}</button>
+				<p class="note">{t('cat.off.hint')}</p>
+			{/if}
 			<label class="lbl" for="cevery">{t('cat.every')} <HelpIcon topic="categories.every" size={15} /></label>
 			<select id="cevery" value={c.every} onchange={(e) => change({ every: Number(e.currentTarget.value), anchor: ui.month })}>
 				{#each EVERY as n (n)}<option value={n}>{t(`every.${n}` as Key)}</option>{/each}
@@ -628,9 +725,75 @@
 {/if}
 
 <style>
+	.strip {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 0 0 10px;
+		font-size: 13px;
+	}
+	.strip .muted {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--muted);
+	}
+	.strip button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
+		font-size: 13px;
+		cursor: pointer;
+	}
+	.strip button.on {
+		border-color: var(--text);
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 600;
+	}
+	.tg {
+		flex: none;
+		padding: 0 7px;
+		border: none;
+		border-radius: 999px;
+		background: var(--surface-2);
+		color: var(--text);
+		font-size: 11px;
+		cursor: pointer;
+	}
+	/* the tick of the month's payments: empty while it is ahead, green when paid */
+	.paid {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 20px;
+		height: 20px;
+		margin-inline-start: 2px;
+		padding: 0;
+		border: 1.5px solid var(--muted);
+		border-radius: 50%;
+		background: none;
+		cursor: pointer;
+	}
+	.paid.on {
+		border-color: var(--up);
+		background: var(--up);
+		color: #fff;
+	}
 	/* paid once in several months and not in this one: switched off — pale, with the month it comes next */
 	.row.off {
 		opacity: 0.5;
+	}
+	.offb {
+		border: none;
+		cursor: pointer;
 	}
 	.ev {
 		flex: none;

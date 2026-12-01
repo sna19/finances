@@ -12,7 +12,7 @@
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { goalsTotal, planOf, type Goal, type GoalPlan, type GoalsTotal } from '#lib/goals.js';
-	import { fmt, thisMonth } from '#lib/money.js';
+	import { addMonths, fmt, thisMonth } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -28,14 +28,16 @@
 	}
 	let data = $state<{ people: Person[]; goals: Goal[]; categories: Category[]; tags: Tag[] } | null>(null);
 	// 2.12.2026: the list folds — by the month an expense is due, or by the group of its category; one tag at a time
-	let mode = $state<'month' | 'group'>('month');
+	let mode = $state<'month' | 'group' | 'tiles'>('tiles');
+	/** the tile chosen in the year of tiles: its expenses stand under the tiles */
+	let picked = $state<string | null>(null);
 	let only = $state<number | null>(null);
 	const folds = foldStore('future');
 	let closed = $state<string[]>([]);
 	const cats = $derived(data?.categories ?? []);
 	const tagName = (id: number) => data?.tags.find((x) => x.id === id)?.name ?? '';
 	const sums = $derived(tagSums(data?.goals ?? []));
-	function setMode(m: 'month' | 'group') {
+	function setMode(m: 'month' | 'group' | 'tiles') {
 		mode = m;
 		try {
 			localStorage.setItem('finances-future-mode', m);
@@ -80,6 +82,24 @@
 	const person = (id: number) => data?.people.find((p) => p.id === id);
 	const tint = (p: Person | undefined) => (p ? colorOf(p.color)[ui.dark ? 'dark' : 'light'] : 'var(--muted)');
 	const shownPeople = $derived((data?.people ?? []).filter((p) => ui.view === 'all' || p.id === ui.view));
+	/**
+	 * The year as twelve tiles (owner 3.12.2026: «экран перегружен… иконки 12-ти месяцев, нажатие на месяц покажет
+	 * расходы; смогу перепрыгивать через месяцы»): each month with its sum and count, what is overdue in the first
+	 * one, what is further than a year — in a tile of its own.
+	 */
+	const year = $derived.by(() => {
+		const list = (data?.goals ?? []).filter((g) => shownPeople.some((p) => p.id === g.personId) && (only === null || (g.tags ?? []).includes(only))).map((g) => planOf(g, now));
+		const months = Array.from({ length: 12 }, (_, i) => addMonths(now, i));
+		const sum = (xs: GoalPlan[]) => xs.reduce((n, x) => n + x.goal.amount, 0);
+		const tiles = months.map((m) => {
+			const items = list.filter((x) => (x.due < now ? now : x.due) === m);
+			return { month: m, items, total: sum(items) };
+		});
+		const later = list.filter((x) => x.due > months[11]);
+		return { tiles: [...tiles, ...(later.length ? [{ month: 'later', items: later, total: sum(later) }] : [])] };
+	});
+	const chosen = $derived(year.tiles.find((x) => x.month === picked) ?? year.tiles.find((x) => x.items.length) ?? year.tiles[0]);
+	const mShort = (m: string) => (m === 'later' ? t('future.later') : new Intl.DateTimeFormat(i18n.locale, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1))));
 	const allKeys = $derived(shownPeople.flatMap((p) => sections(p.id).map((x) => x.key)));
 	const goalsOf = (id: number) => (data?.goals ?? []).filter((g) => g.personId === id);
 	const family = $derived(goalsTotal(data?.goals ?? [], now));
@@ -100,7 +120,8 @@
 	onMount(() => {
 		closed = folds.read();
 		try {
-			if (localStorage.getItem('finances-future-mode') === 'group') mode = 'group';
+			const m = localStorage.getItem('finances-future-mode');
+			if (m === 'group' || m === 'month' || m === 'tiles') mode = m;
 		} catch {
 			/* ignore */
 		}
@@ -139,7 +160,7 @@
 	<li>
 		<button class="goal" onclick={() => edit(g)}>
 			<span class="gtop">
-				<span class="gname">{#if g.kind === 'yearly'}<Repeat size={13} />{/if}{g.name}</span>
+				<span class="gname">{#if mode === 'tiles' && ui.view === 'all'}<span class="dot" style:--c={tint(person(g.personId))}></span>{/if}{#if g.kind === 'yearly'}<Repeat size={13} />{/if}{g.name}</span>
 				<Comment text={g.note} readonly><b class="num gsum">{fmt(g.amount, i18n.locale)}</b></Comment>
 			</span>
 			<span class="bar" aria-hidden="true"><i style:width="{pct}%"></i></span>
@@ -207,11 +228,12 @@
 	{#if data.goals.length}
 		<div class="tools">
 			<div class="seg small" role="radiogroup" aria-label={t('future.groupBy')}>
+				<button role="radio" aria-checked={mode === 'tiles'} class:on={mode === 'tiles'} onclick={() => setMode('tiles')}>{t('future.byTiles')}</button>
 				<button role="radio" aria-checked={mode === 'month'} class:on={mode === 'month'} onclick={() => setMode('month')}>{t('future.byMonth')}</button>
 				<button role="radio" aria-checked={mode === 'group'} class:on={mode === 'group'} onclick={() => setMode('group')}>{t('future.byGroup')}</button>
 			</div>
 			<HelpIcon topic="future.groups" size={16} />
-			<button class="foldall" onclick={foldAll}>{allKeys.every((k) => closed.includes(k)) ? t('fold.open') : t('fold.close')}</button>
+			{#if mode !== 'tiles'}<button class="foldall" onclick={foldAll}>{allKeys.every((k) => closed.includes(k)) ? t('fold.open') : t('fold.close')}</button>{/if}
 		</div>
 		{#if data.tags.some((x) => sums.has(x.id))}
 			<div class="filters">
@@ -221,9 +243,30 @@
 			</div>
 		{/if}
 	{/if}
+	{#if mode === 'tiles' && data.goals.length}
+		<div class="year">
+			{#each year.tiles as m (m.month)}
+				<button class="tile" class:on={chosen?.month === m.month} class:blank={!m.items.length} aria-pressed={chosen?.month === m.month} onclick={() => (picked = m.month)}>
+					<span class="tm">{mShort(m.month)}{#if m.month !== 'later' && m.month.slice(5) === '01'} <small>{m.month.slice(0, 4)}</small>{/if}</span>
+					{#if m.items.length}<b><Money value={m.total} cents="none" /></b><small>{m.items.length}</small>{:else}<b class="none">—</b>{/if}
+				</button>
+			{/each}
+		</div>
+		{#if chosen}
+			<section class="card chosen">
+				<header>
+					<h2>{chosen.month === 'later' ? t('future.later') : monthName(chosen.month)}</h2>
+					{#if chosen.items.length}<b><Money value={chosen.total} cents="auto" /></b>{/if}
+					<button class="pill" onclick={() => edit(null, shownPeople[0]?.id)}><Plus size={16} /> {t('future.add')}</button>
+				</header>
+				{#if chosen.items.length}<ul>{#each chosen.items as x (x.goal.id)}{@render item(x)}{/each}</ul>{:else}<p class="note">{t('future.noneHere')}</p>{/if}
+			</section>
+		{/if}
+	{:else}
 	<div class="blocks" class:two={shownPeople.length > 1}>
 		{#each shownPeople as p (p.id)}{@render block(p)}{/each}
 	</div>
+	{/if}
 {/if}
 
 {#if form}
@@ -273,6 +316,86 @@
 {/if}
 
 <style>
+	/* nothing here is stretched over the whole screen: a list reads in a column */
+	.blocks:not(.two),
+	.year,
+	.chosen,
+	.tools,
+	.filters {
+		max-width: 620px;
+	}
+	.card {
+		max-width: 620px;
+		box-sizing: border-box;
+	}
+	.year {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 6px;
+		margin-bottom: 12px;
+	}
+	.tile {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 1px;
+		min-height: 62px;
+		padding: 8px 10px;
+		border: 1px solid transparent;
+		border-radius: 12px;
+		background: var(--surface);
+		text-align: start;
+		cursor: pointer;
+	}
+	.tile.on {
+		border-color: var(--text);
+		box-shadow: inset 0 0 0 1px var(--text);
+	}
+	.tile.blank {
+		background: none;
+		border-color: var(--line);
+		color: var(--muted);
+	}
+	.tm {
+		font-size: 12px;
+		font-weight: 600;
+		text-transform: capitalize;
+		color: var(--muted);
+	}
+	.tile b {
+		font-size: 15px;
+		direction: ltr;
+	}
+	.tile b.none {
+		font-weight: 400;
+	}
+	.tile small {
+		font-size: 11px;
+		color: var(--muted);
+	}
+	.chosen > header {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		margin-bottom: 6px;
+	}
+	.chosen h2 {
+		flex: 1;
+		margin: 0;
+		font-size: 17px;
+	}
+	.chosen ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.gname .dot {
+		flex: none;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--c);
+	}
 	.gsum {
 		display: block;
 		padding-inline-end: 12px;

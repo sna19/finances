@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import * as schema from './schema.js';
 import { runSeed } from './seed.js';
+import { movePlan } from './planMove.js';
 
 /** Directory with the single data file. In Docker it is the `/data` volume. */
 export const dataDir = resolve(process.env.DATA_DIR ?? 'data');
@@ -57,6 +58,9 @@ function get() {
 		mkdirSync(dataDir, { recursive: true });
 		opened = openDb(dbPath);
 		runSeed(opened.sqlite);
+		// 3.12.2026, once: the planner's payments become a part of the categories' plan
+		const moved = movePlan(opened.sqlite);
+		if (moved) console.log(`plan moved into categories: ${moved.moved} to their categories, ${moved.loose} to «תכנון»`);
 	}
 	return opened;
 }

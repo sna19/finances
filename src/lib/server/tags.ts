@@ -3,7 +3,7 @@ import { cleanTag, type Tag } from '../tags.js';
 import { InputError } from './budget.js';
 
 /** Tags on the server: one list for the whole family, and which things carry which. */
-export type TagKind = 'plan' | 'goal';
+export type TagKind = 'plan' | 'goal' | 'cat';
 
 export const listTags = (db: Database.Database) => db.prepare('select id, name from tags order by name collate nocase').all() as Tag[];
 

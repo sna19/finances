@@ -1,0 +1,1 @@
+ALTER TABLE `category_months` ADD `paid` integer DEFAULT false NOT NULL;
