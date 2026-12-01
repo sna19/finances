@@ -4,6 +4,9 @@
 	import { replaceState } from '$app/navigation';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import BalanceRow from '#lib/BalanceRow.svelte';
+	import Money from '#lib/Money.svelte';
 	import LineRow from '#lib/LineRow.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
@@ -46,6 +49,36 @@
 	const firstRun = $derived(!!data && !data.accounts.length && !data.months.length);
 	const dark = $derived({ on: ui.dark });
 
+	/**
+	 * How the month is laid out (owner 1.12.2026: «множество цифр, всё пересекается… дай несколько вариантов»): a
+	 * ledger — every line, two columns; sections — totals first, the lines by a tap; side by side — the two people
+	 * in one table. The former layout stays beside them until one is chosen.
+	 */
+	const LAYOUTS = ['ledger', 'cards', 'matrix', 'classic'] as const;
+	type Layout = (typeof LAYOUTS)[number];
+	let layout = $state<Layout>('ledger');
+	let showRun = $state(false);
+	let wide = $state(false);
+	let opened = $state<Record<string, boolean>>({});
+	let matrixOpen = $state<Section | null>(null);
+	/** the order a month is read in: what there was, what came, what went */
+	const FLOW: Section[] = ['start', 'income', 'cards', 'standing', 'bank', 'other'];
+	const isOpen = (pid: number, sec: Section) => opened[`${pid}:${sec}`] ?? sec === 'cards';
+	const toggle = (pid: number, sec: Section) => (opened[`${pid}:${sec}`] = !isOpen(pid, sec));
+	function setLayout(l: Layout, run = showRun) {
+		layout = l;
+		showRun = run;
+		try {
+			localStorage.setItem('finances-balance-layout', JSON.stringify({ layout: l, run }));
+		} catch {
+			/* a private window: until the page is closed */
+		}
+	}
+	const sectionOf = (b: PersonBalance, sec: Section) => b.sections.find((x) => x.section === sec)!;
+	/** a section's own money, without what only passed between the two */
+	const ownTotal = (b: PersonBalance, sec: Section) => sectionOf(b, sec).rows.filter((r) => !r.mirror && r.line.transferTo === null).reduce((n, r) => n + r.value, 0);
+	const biggest = (b: PersonBalance) => Math.max(1, ...b.sections.map((x) => Math.abs(x.total)));
+
 	async function load(m = month) {
 		try {
 			data = await api(`/api/month?m=${m}`);
@@ -57,6 +90,16 @@
 		}
 	}
 	onMount(() => {
+		try {
+			const v = JSON.parse(localStorage.getItem('finances-balance-layout') ?? '{}');
+			if ((LAYOUTS as readonly string[]).includes(v.layout)) layout = v.layout;
+			showRun = v.run === true;
+		} catch {
+			/* nothing remembered */
+		}
+		const mq = window.matchMedia('(min-width: 700px)');
+		wide = mq.matches;
+		mq.addEventListener('change', (e) => (wide = e.matches));
 		const m = page.url.searchParams.get('m');
 		load(isMonth(m) ? m : ui.month);
 	});
@@ -134,6 +177,144 @@
 		busy = false;
 	}
 </script>
+
+{#snippet tiles(b: { start: number; income: number; spent: number })}
+	<dl class="tiles">
+		{#if b.start}<div><dt>{t('sum.start')}</dt><dd><Money value={b.start} /></dd></div>{/if}
+		<div><dt>{t('sum.income')}</dt><dd><Money value={b.income} /></dd></div>
+		<div><dt>{t('sum.spent')}</dt><dd><Money value={-b.spent} /></dd></div>
+	</dl>
+{/snippet}
+
+{#snippet personHead(b: PersonBalance)}
+	{@const p = person(b.personId)}
+	<header class="ph">
+		<h2><span class="dot"></span><span class="pname">{p?.name}</span> <HelpIcon topic="balance.sections" /></h2>
+		<span class="bal"><small>{t('sum.balance')}</small><b><Money value={b.balance} sign tone /></b></span>
+	</header>
+{/snippet}
+
+{#snippet lineList(b: PersonBalance, sec: Section, running: boolean)}
+	<ul class="lines">
+		{#each sectionOf(b, sec).rows as r (r.line.id + (r.mirror ? 'm' : ''))}
+			<div data-line={r.line.id} style="display: contents">
+				<BalanceRow row={r} {running} other={person(r.mirror ? r.line.personId : r.line.transferTo)?.name} onEdit={(patch) => edit(r.line.id, patch)} onMore={() => openMore(r.line)} />
+			</div>
+		{/each}
+	</ul>
+{/snippet}
+
+{#snippet emptyAdds(b: PersonBalance)}
+	{@const empty = b.sections.filter((x) => !x.rows.length)}
+	{#if empty.length}
+		<div class="adds">
+			{#each empty as e (e.section)}<button onclick={() => add(b.personId, e.section)}><Plus size={14} /> {t(`sec.${e.section}` as Key)}</button>{/each}
+		</div>
+	{/if}
+{/snippet}
+
+<!-- A · the ledger: every line in two columns, the section's total in its heading -->
+{#snippet ledger(b: PersonBalance)}
+	<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name}>
+		{@render personHead(b)}
+		{@render tiles(b)}
+		{#each b.sections.filter((x) => x.rows.length) as sec (sec.section)}
+			<div class="lsec">
+				<h3>
+					<span class="sname">{t(`sec.${sec.section}` as Key)}</span>
+					<span class="stot"><Money value={sec.total} /></span>
+					<button aria-label="{t('line.add')}: {t(`sec.${sec.section}` as Key)}" onclick={() => add(b.personId, sec.section)}><Plus size={15} /></button>
+				</h3>
+				{@render lineList(b, sec.section, showRun && wide)}
+				{#if showRun && !wide}<p class="after"><span>{t('layout.after')}</span> <Money value={sec.rows.at(-1)?.running ?? 0} tone={(sec.rows.at(-1)?.running ?? 0) < 0} /></p>{/if}
+			</div>
+		{/each}
+		{@render emptyAdds(b)}
+	</section>
+{/snippet}
+
+<!-- B · sections: the totals first, each one's lines by a tap -->
+{#snippet cards(b: PersonBalance)}
+	{@const top = biggest(b)}
+	<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name}>
+		{@render personHead(b)}
+		<ul class="flow">
+			{#each FLOW.map((x) => sectionOf(b, x)).filter((x) => x.rows.length) as sec (sec.section)}
+				{@const on = isOpen(b.personId, sec.section)}
+				<li class:on>
+					<button class="frow" aria-expanded={on} onclick={() => toggle(b.personId, sec.section)}>
+						<span class="chev"><ChevronDown size={16} /></span>
+						<span class="fname">{t(`sec.${sec.section}` as Key)} <small>{sec.rows.length}</small></span>
+						<span class="ftot"><Money value={sec.total} sign={sec.total > 0} /></span>
+						<span class="fbar"><i class:plus={sec.total > 0} style:width="{Math.max(1.5, (Math.abs(sec.total) / top) * 100)}%"></i></span>
+					</button>
+					{#if on}
+						<div class="fbody">
+							{@render lineList(b, sec.section, false)}
+							<button class="addline" onclick={() => add(b.personId, sec.section)}><Plus size={14} /> {t('line.add')}</button>
+						</div>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+		{@render emptyAdds(b)}
+	</section>
+{/snippet}
+
+<!-- C · side by side: the two people and the family in one table, whole shekels; a row opens its lines -->
+{#snippet matrix()}
+	{@const inside = balances.map((b) => b.received - b.passed)}
+	<section class="card mx">
+		<table>
+			<thead>
+				<tr>
+					<th><HelpIcon topic="balance.family" /></th>
+					{#each balances as b (b.personId)}<th style:--c={tint(person(b.personId))}><span class="dot"></span>{person(b.personId)?.name}</th>{/each}
+					<th>{t('view.all')}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each FLOW.filter((x) => balances.some((b) => sectionOf(b, x).rows.length)) as sec (sec)}
+					<tr class:on={matrixOpen === sec} onclick={() => (matrixOpen = matrixOpen === sec ? null : sec)}>
+						<th><button aria-expanded={matrixOpen === sec}><span class="chev"><ChevronDown size={14} /></span>{t(`sec.${sec}` as Key)}</button></th>
+						{#each balances as b (b.personId)}<td><Money value={ownTotal(b, sec) || null} cents="none" /></td>{/each}
+						<td class="fam"><Money value={balances.reduce((n, b) => n + ownTotal(b, sec), 0) || null} cents="none" /></td>
+					</tr>
+				{/each}
+				{#if family.inside}
+					<tr class="inside">
+						<th>{t('layout.inside')}</th>
+						{#each inside as x, i (i)}<td><Money value={x || null} sign cents="none" /></td>{/each}
+						<td class="fam"><Money value={null} /></td>
+					</tr>
+				{/if}
+			</tbody>
+			<tfoot>
+				<tr>
+					<th>{t('sum.balance')}</th>
+					{#each balances as b (b.personId)}<td><Money value={b.balance} sign tone cents="none" /></td>{/each}
+					<td class="fam"><Money value={family.balance} sign tone cents="none" /></td>
+				</tr>
+			</tfoot>
+		</table>
+		<p class="muted small">{t('layout.rounded')}</p>
+	</section>
+	{#if matrixOpen}
+		{@const sec = matrixOpen}
+		<div class="blocks" class:two={balances.length > 1}>
+			{#each balances as b (b.personId)}
+				<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name}>
+					<header class="ph">
+						<h2><span class="dot"></span><span class="pname">{person(b.personId)?.name}</span> <small class="secname">{t(`sec.${sec}` as Key)}</small></h2>
+						<span class="bal"><b><Money value={sectionOf(b, sec).total} /></b></span>
+					</header>
+					{@render lineList(b, sec, false)}
+					<button class="addline" onclick={() => add(b.personId, sec)}><Plus size={14} /> {t('line.add')}</button>
+				</section>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
 
 {#snippet summary(b: { start: number; income: number; spent: number; balance: number })}
 	<dl class="sum">
@@ -213,16 +394,39 @@
 			<button class="primary" onclick={start}>{t('month.start')}</button>
 		</section>
 	{:else}
-		{#if view === 'all'}
-			<section class="card family">
-				<h2>{t('sum.family')} <HelpIcon topic="balance.family" /></h2>
-				{@render summary(family)}
-				{#if family.inside}<p class="muted small">{t('sum.inside')}: <span class="num">{fmt(family.inside, i18n.locale)}</span></p>{/if}
-			</section>
-		{/if}
-		<div class="blocks" class:two={shown.length > 1}>
-			{#each shown as b (b.personId)}{@render block(b)}{/each}
+		<div class="chooser" role="radiogroup" aria-label={t('layout.label')}>
+			<span class="clabel">{t('layout.label')} <HelpIcon topic="balance.layout" size={16} /></span>
+			{#each LAYOUTS as l (l)}<button role="radio" aria-checked={layout === l} class:on={layout === l} onclick={() => setLayout(l)}>{t(`layout.${l}` as Key)}</button>{/each}
+			{#if layout === 'ledger'}<label class="runsw"><input type="checkbox" checked={showRun} onchange={(e) => setLayout(layout, e.currentTarget.checked)} /> {t('layout.running')}</label>{/if}
 		</div>
+		{#if layout === 'classic'}
+			{#if view === 'all'}
+				<section class="card family">
+					<h2>{t('sum.family')} <HelpIcon topic="balance.family" /></h2>
+					{@render summary(family)}
+					{#if family.inside}<p class="muted small">{t('sum.inside')}: <span class="num">{fmt(family.inside, i18n.locale)}</span></p>{/if}
+				</section>
+			{/if}
+			<div class="blocks" class:two={shown.length > 1}>
+				{#each shown as b (b.personId)}{@render block(b)}{/each}
+			</div>
+		{:else if layout === 'matrix' && view === 'all' && balances.length > 1}
+			{@render matrix()}
+		{:else}
+			{#if view === 'all'}
+				<section class="card calm">
+					<header class="ph">
+						<h2>{t('sum.family')} <HelpIcon topic="balance.family" /></h2>
+						<span class="bal"><small>{t('sum.balance')}</small><b><Money value={family.balance} sign tone /></b></span>
+					</header>
+					{@render tiles(family)}
+					{#if family.inside}<p class="muted small">{t('sum.inside')}: <Money value={family.inside} /></p>{/if}
+				</section>
+			{/if}
+			<div class="blocks" class:two={shown.length > 1}>
+				{#each shown as b (b.personId)}{#if layout === 'ledger'}{@render ledger(b)}{:else}{@render cards(b)}{/if}{/each}
+			</div>
+		{/if}
 	{/if}
 {/if}
 
@@ -391,6 +595,299 @@
 		border-top: none;
 		margin-top: 4px;
 		padding-top: 0;
+	}
+	/* ── the calmer layouts (1.12.2026) ───────────────────────────────────── */
+	.chooser {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-bottom: 12px;
+		font-size: 13px;
+	}
+	.clabel {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--muted);
+	}
+	.chooser button {
+		min-height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
+		cursor: pointer;
+	}
+	.chooser button.on {
+		border-color: var(--text);
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 600;
+	}
+	.runsw {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		color: var(--muted);
+	}
+	.calm {
+		padding: 14px 16px;
+	}
+	.ph {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.ph h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		margin: 0;
+		font-size: 17px;
+	}
+	.pname {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.secname {
+		font-size: 13px;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.bal {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		flex: none;
+		line-height: 1.15;
+	}
+	.bal small {
+		font-size: 11px;
+		color: var(--muted);
+	}
+	.bal b {
+		font-size: 22px;
+		font-weight: 800;
+		letter-spacing: -0.01em;
+	}
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+		gap: 8px;
+		margin: 12px 0 4px;
+	}
+	.tiles div {
+		padding: 8px 10px;
+		border-radius: 10px;
+		background: var(--bg);
+	}
+	.tiles dt {
+		font-size: 11px;
+		color: var(--muted);
+	}
+	.tiles dd {
+		margin: 2px 0 0;
+		font-size: 15px;
+		font-weight: 700;
+	}
+	.lsec h3 {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto 26px;
+		align-items: center;
+		gap: 2px;
+		margin: 14px 0 2px;
+		padding-bottom: 4px;
+		border-bottom: 2px solid var(--c);
+		font-size: 13px;
+		font-weight: 700;
+	}
+	.lsec .sname {
+		padding-inline-start: 6px;
+		color: var(--c);
+	}
+	.lsec .stot {
+		padding: 0 9px;
+		direction: ltr;
+		font-weight: 700;
+	}
+	.lsec h3 button,
+	.addline,
+	.adds button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		border: none;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.lsec h3 button {
+		width: 26px;
+		height: 28px;
+		padding: 0;
+	}
+	.lines {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.after {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		margin: 2px 0 0;
+		padding-inline-end: 35px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.adds {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: 12px;
+	}
+	.adds button {
+		min-height: 30px;
+		padding: 0 10px;
+		border: 1px dashed var(--line);
+		border-radius: 999px;
+		font-size: 12px;
+	}
+	.addline {
+		min-height: 34px;
+		padding: 0 6px;
+		font-size: 13px;
+	}
+	.flow {
+		margin: 10px 0 0;
+	}
+	.flow li + li {
+		border-top: 1px solid var(--line);
+	}
+	.frow {
+		display: grid;
+		grid-template-columns: 18px minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 2px 6px;
+		width: 100%;
+		padding: 9px 0 8px;
+		border: none;
+		background: none;
+		text-align: start;
+		cursor: pointer;
+	}
+	.chev {
+		display: inline-flex;
+		color: var(--muted);
+		transition: transform 0.15s;
+		transform: rotate(-90deg);
+	}
+	:global([dir='rtl']) .chev {
+		transform: rotate(90deg);
+	}
+	li.on .chev,
+	tr.on .chev,
+	:global([dir='rtl']) li.on .chev,
+	:global([dir='rtl']) tr.on .chev {
+		transform: none;
+	}
+	.fname {
+		font-weight: 600;
+	}
+	.fname small {
+		margin-inline-start: 4px;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.ftot {
+		direction: ltr;
+		font-weight: 700;
+	}
+	.fbar {
+		grid-column: 2 / -1;
+		height: 5px;
+		border-radius: 3px;
+		background: var(--surface-2);
+		overflow: hidden;
+	}
+	.fbar i {
+		display: block;
+		height: 100%;
+		border-radius: 3px;
+		background: var(--c);
+	}
+	.fbar i.plus {
+		background: var(--up);
+	}
+	.fbody {
+		padding: 0 0 8px;
+	}
+	.mx {
+		padding: 10px 12px;
+	}
+	.mx table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 14px;
+	}
+	.mx th,
+	.mx td {
+		padding: 9px 4px;
+		border-bottom: 1px solid var(--line);
+		text-align: end;
+		font-weight: 400;
+	}
+	.mx thead th {
+		font-size: 13px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.mx thead th .dot {
+		display: inline-block;
+		margin-inline-end: 5px;
+	}
+	.mx tbody th,
+	.mx tfoot th,
+	.mx thead th:first-child {
+		text-align: start;
+	}
+	.mx tbody tr {
+		cursor: pointer;
+	}
+	.mx tbody th button {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 0;
+		border: none;
+		background: none;
+		text-align: start;
+		cursor: pointer;
+	}
+	.mx .fam {
+		font-weight: 700;
+	}
+	.mx tr.on th,
+	.mx tr.on td {
+		background: var(--bg);
+	}
+	.mx .inside th,
+	.mx .inside td {
+		color: var(--muted);
+		font-size: 13px;
+	}
+	.mx tfoot th,
+	.mx tfoot td {
+		border-bottom: none;
+		padding-top: 12px;
+		font-size: 16px;
+		font-weight: 800;
 	}
 	.muted {
 		color: var(--muted);

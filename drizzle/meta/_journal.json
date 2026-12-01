@@ -36,6 +36,13 @@
       "when": 1796073767283,
       "tag": "0004_trips",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796156143043,
+      "tag": "0005_plan",
+      "breakpoints": true
     }
   ]
 }

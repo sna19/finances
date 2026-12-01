@@ -152,6 +152,37 @@ export const goals = sqliteTable(
 	(t) => [index('goals_person').on(t.personId)]
 );
 
+/**
+ * A payment planned for a month (1.12.2026, the month's planner): what is to be paid and who pays it — halves
+ * between the two, or one of them all of it. It may come from a future expense due that month, and may repeat
+ * every month.
+ */
+export const planItems = sqliteTable(
+	'plan_items',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		/** YYYY-MM */
+		month: text().notNull(),
+		name: text().notNull().default(''),
+		amountExpr: text(),
+		amount: integer(),
+		/** split — halves between the two; person — `personId` pays it all */
+		who: text().notNull().default('split'),
+		personId: integer().references(() => people.id),
+		/** the day of the month it falls on, when known */
+		day: integer(),
+		done: integer({ mode: 'boolean' }).notNull().default(false),
+		/** stands in every month: the next month can take it over */
+		repeat: integer({ mode: 'boolean' }).notNull().default(false),
+		/** the future expense (goals) it was taken from */
+		goalId: integer(),
+		note: text(),
+		sortOrder: integer().notNull().default(0),
+		createdAt: now()
+	},
+	(t) => [index('plan_items_month').on(t.month)]
+);
+
 /** The family's own settings, key → value (JSON): how the shared expenses are split, and what comes later */
 export const settings = sqliteTable('settings', {
 	key: text().primaryKey(),
