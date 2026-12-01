@@ -5,7 +5,7 @@
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import Money from '#lib/Money.svelte';
-	import { addMonths, thisMonth } from '#lib/money.js';
+	import { addMonths } from '#lib/money.js';
 	import type { Category } from '#lib/frame.js';
 	import { personReport, reportMonths, type MonthCell, type PersonReport, type ReportValue } from '#lib/report.js';
 	import { colorOf } from '#lib/palette.js';
@@ -42,8 +42,8 @@
 	const tagMonths = $derived([...new Set((data?.tagCells ?? []).map((c) => c.month))].sort());
 	const byTag = $derived.by(() => {
 		if (!data) return [];
-		const latest = tagMonths.at(-1) ?? thisMonth();
-		const from = span === 'all' ? '' : span === 'month' ? tagMonth || latest : addMonths(thisMonth(), span === 'year' ? -11 : -35);
+		const latest = tagMonths.at(-1) ?? ui.now;
+		const from = span === 'all' ? '' : span === 'month' ? tagMonth || latest : addMonths(ui.now, span === 'year' ? -11 : -35);
 		const to = span === 'month' ? tagMonth || latest : '9999-12';
 		const people = data.people.filter((p) => ui.view === 'all' || p.id === ui.view);
 		const cells = data.tagCells.filter((c) => c.month >= from && c.month <= to && people.some((p) => p.id === c.personId) && c.fact);

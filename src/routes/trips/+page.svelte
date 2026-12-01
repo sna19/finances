@@ -12,7 +12,7 @@
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { tripSummary, type Article, type Fact, type Trip } from '#lib/trips.js';
-	import { fmt, thisMonth } from '#lib/money.js';
+	import { fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -135,7 +135,7 @@
 	{#if detail}
 		<button class="pill" onclick={loadList}><ChevronLeft size={16} class="flip" /> {t('trips.back')}</button>
 	{:else}
-		<button class="pill" onclick={() => (form = { name: '', month: thisMonth(), currency: 'EUR', rate: '' })}><Plus size={16} /> {t('trips.add')}</button>
+		<button class="pill" onclick={() => (form = { name: '', month: ui.now, currency: 'EUR', rate: '' })}><Plus size={16} /> {t('trips.add')}</button>
 	{/if}
 </div>
 
@@ -160,7 +160,7 @@
 		</dl>
 		{#if detail.goal}
 			<p class="note"><a href="/future"><PiggyBank size={14} /> {t('trip.saving')}</a>: {t('trip.saved')} <span class="num">{fmt(detail.goal.saved, i18n.locale)}</span> / <span class="num">{fmt(detail.goal.amount, i18n.locale)}</span></p>
-		{:else if sum.plan > 0 && tr.month >= thisMonth()}
+		{:else if sum.plan > 0 && tr.month >= ui.now}
 			{#if saver}
 				<p class="note">{t('trip.save.who')}: {#each detail.people as p (p.id)}<button class="mini" onclick={() => saveFor(p.id)}>{p.name}</button>{/each}</p>
 			{:else}

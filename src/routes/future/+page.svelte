@@ -12,7 +12,7 @@
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { goalsTotal, planOf, type Goal, type GoalPlan, type GoalsTotal } from '#lib/goals.js';
-	import { addMonths, fmt, thisMonth } from '#lib/money.js';
+	import { addMonths, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -74,7 +74,7 @@
 		folds.write(closed);
 	}
 	let problem = $state<string | null>(null);
-	const now = thisMonth();
+	const now = ui.now;
 	type Form = { id: number | null; personId: number; name: string; kind: 'yearly' | 'once'; mm: string; yyyy: string; amountExpr: string; savedExpr: string; note: string; categoryId: number | ''; tags: string };
 	let form = $state<Form | null>(null);
 	let formError = $state<string | null>(null);

@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { CARRIES, CARRY_DEFAULT, carried, isSection, type Carry, type Line, type Section } from '../balance.js';
-import { evalAmount, isMonth } from '../money.js';
+import { CALENDAR, evalAmount, isMonth, isPeriod, type Period } from '../money.js';
 import { palette } from '../palette.js';
 
 /** The month's preliminary balance on the server: people, their accounts and cards, the lines of a month. */
@@ -25,6 +25,21 @@ const LINE = `select id, month, person_id as personId, section, account_id as ac
 	settles, carry, note, sort_order as sortOrder from lines`;
 type RawLine = Omit<Line, 'settles'> & { settles: number };
 const line = (r: RawLine): Line => ({ ...r, settles: !!r.settles });
+
+/** When the family's month starts, and which calendar month names it; the calendar month until they say otherwise */
+export function getPeriod(db: Database.Database): Period {
+	const r = db.prepare(`select value from settings where key = 'period'`).get() as { value: string } | undefined;
+	try {
+		const v = r ? JSON.parse(r.value) : null;
+		return isPeriod(v) ? v : CALENDAR;
+	} catch {
+		return CALENDAR;
+	}
+}
+export function setPeriod(db: Database.Database, v: unknown) {
+	if (!isPeriod(v)) throw new InputError('Месяц начинается с числа от 1 до 28 и называется по месяцу начала или конца');
+	db.prepare(`insert into settings (key, value) values ('period', ?) on conflict (key) do update set value = excluded.value`).run(JSON.stringify({ day: v.day, naming: v.naming }));
+}
 
 export const listPeople = (db: Database.Database) => db.prepare('select id, name, color from people order by sort_order, id').all() as Person[];
 export function listAccounts(db: Database.Database, withArchived = false): Account[] {

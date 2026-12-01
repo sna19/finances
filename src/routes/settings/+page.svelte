@@ -4,7 +4,8 @@
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { colorOf, paletteKeys } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
-	import { fmt } from '#lib/money.js';
+	import { fmt, periodOf, type Period } from '#lib/money.js';
+	import { api, ui } from '#lib/ui.svelte.js';
 
 	/** Who keeps the budget and with what: the two people (name, colour) and their cards, accounts and cash. */
 	interface Person {
@@ -39,6 +40,18 @@
 		return true;
 	}
 	onMount(() => send());
+	// when the family's month starts (owner 3.12.2026: «не календарно, а когда установлено в конфигурации; у меня — 10-го»)
+	async function savePeriod(p: Period) {
+		try {
+			const r = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'period', ...p }) });
+			if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message ?? '');
+			ui.setPeriod(p);
+			problem = null;
+		} catch (e) {
+			problem = (e as Error).message || t('settings.title');
+		}
+	}
+	const dm = (iso: string) => iso.slice(5).split('-').reverse().join('.');
 	// ── the history carried over from the owner's spreadsheet (stage 3) ─────────
 	interface Brief {
 		categories: number;
@@ -134,6 +147,24 @@
 		<button role="radio" aria-checked={i18n.lang === 'ru'} class:on={i18n.lang === 'ru'} onclick={() => i18n.set('ru')}>Русский</button>
 		<button role="radio" aria-checked={i18n.lang === 'he'} class:on={i18n.lang === 'he'} onclick={() => i18n.set('he')}>עברית</button>
 	</div>
+</section>
+
+<section class="card">
+	<h2>{t('settings.period')} <HelpIcon topic="settings.period" /></h2>
+	<div class="period">
+		<label>{t('period.day')}
+			<select value={ui.period.day} onchange={(e) => savePeriod({ ...ui.period, day: Number(e.currentTarget.value) })}>
+				{#each Array.from({ length: 28 }, (_, i) => i + 1) as n (n)}<option value={n}>{n}</option>{/each}
+			</select>
+		</label>
+		{#if ui.period.day > 1}
+			<div class="langs" role="radiogroup" aria-label={t('period.naming')}>
+				<button role="radio" aria-checked={ui.period.naming === 'start'} class:on={ui.period.naming === 'start'} onclick={() => savePeriod({ ...ui.period, naming: 'start' })}>{t('period.start')}</button>
+				<button role="radio" aria-checked={ui.period.naming === 'end'} class:on={ui.period.naming === 'end'} onclick={() => savePeriod({ ...ui.period, naming: 'end' })}>{t('period.end')}</button>
+			</div>
+		{/if}
+	</div>
+	<p class="muted">{t('period.now')} <b>{monthName(ui.now)}</b>: <span class="num">{dm(periodOf(ui.now, ui.period).from)} – {dm(periodOf(ui.now, ui.period).to)}</span></p>
 </section>
 
 <section class="card">
@@ -237,6 +268,28 @@
 </section>
 
 <style>
+	.period {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 12px;
+		margin: 8px 0;
+	}
+	.period label {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.period select {
+		min-height: 40px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		color: var(--text);
+	}
 	h1 {
 		margin: 8px 0 12px;
 		font-size: 26px;

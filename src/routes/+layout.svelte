@@ -6,9 +6,13 @@
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 	import Plane from '@lucide/svelte/icons/plane';
+	import { onMount } from 'svelte';
 	import { i18n, t } from '#lib/i18n.svelte.js';
+	import { ui } from '#lib/ui.svelte.js';
 
 	let { children } = $props();
+	// «this month» depends on the day the family's month starts: it is known before any screen opens
+	onMount(() => ui.init());
 	const tabs = $derived([
 		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
 		{ href: '/categories', label: t('nav.frame'), icon: LayoutList, on: page.url.pathname.startsWith('/categories') },
@@ -32,7 +36,7 @@
 			<button role="radio" aria-checked={i18n.lang === 'he'} class:on={i18n.lang === 'he'} onclick={() => i18n.set('he')}>עב</button>
 		</div>
 	</header>
-	<main>{@render children()}</main>
+	<main>{#if ui.ready}{@render children()}{/if}</main>
 </div>
 
 <style>

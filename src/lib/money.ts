@@ -72,3 +72,38 @@ export function addMonths(m: string, n: number): string {
 	return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 export const thisMonth = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+/**
+ * The family's month (owner 3.12.2026: «месяц начинается и заканчивается не календарно, а тогда, когда установлено в
+ * конфигурации; в моём случае это 10-е число»): it starts on a day of its own and runs to the day before that day of
+ * the next month. `naming` says which calendar month gives the period its name — the one it starts in, or the one it
+ * ends in. A start on the 1st is the plain calendar month.
+ */
+export interface Period {
+	day: number;
+	naming: 'start' | 'end';
+}
+export const CALENDAR: Period = { day: 1, naming: 'start' };
+export const isPeriod = (v: unknown): v is Period => {
+	const p = v as Period | null;
+	return !!p && typeof p === 'object' && Number.isInteger(p.day) && p.day >= 1 && p.day <= 28 && (p.naming === 'start' || p.naming === 'end');
+};
+
+/** The family's month a day belongs to */
+export function budgetMonth(d = new Date(), p: Period = CALENDAR): string {
+	const here = thisMonth(d);
+	if (p.day <= 1) return here;
+	const started = d.getDate() >= p.day;
+	if (p.naming === 'start') return started ? here : addMonths(here, -1);
+	return started ? addMonths(here, 1) : here;
+}
+
+/** The first and the last day of a family's month, YYYY-MM-DD */
+export function periodOf(month: string, p: Period = CALENDAR): { from: string; to: string } {
+	const first = p.day <= 1 || p.naming === 'start' ? month : addMonths(month, -1);
+	const next = addMonths(first, 1);
+	const day = String(Math.max(1, p.day)).padStart(2, '0');
+	const [y, m] = next.split('-').map(Number);
+	const last = new Date(Date.UTC(y, m - 1, Math.max(1, p.day) - 1));
+	return { from: `${first}-${day}`, to: `${last.getUTCFullYear()}-${String(last.getUTCMonth() + 1).padStart(2, '0')}-${String(last.getUTCDate()).padStart(2, '0')}` };
+}
