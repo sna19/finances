@@ -416,7 +416,7 @@
 				<button onclick={() => addCategory(frames[0].personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
 			</div>
 		{:else}
-			<div class="bg head">
+			<div class="bg bhead">
 				<span>{t('frame.cat')}</span>
 				{#each frames as f (f.personId)}<span class="r pc" style:--c={tint(person(f.personId))}><small>{t('frame.plan')}</small><span class="dot"></span>{person(f.personId)?.name}</span>{/each}
 				{#each frames as f (f.personId)}<span class="r fc" style:--c={tint(person(f.personId))}><small>{t('frame.fact')}</small><span class="dot"></span>{person(f.personId)?.name}</span>{/each}
@@ -725,7 +725,7 @@
 	}
 	/* both together: the tree once, a column for each person's plan and each person's fact */
 	.bothb {
-		max-width: 900px;
+		max-width: 740px;
 		box-sizing: border-box;
 	}
 	.bothb > header {
@@ -736,27 +736,28 @@
 	}
 	.bg {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) repeat(4, 5.5em) 5.6em 58px;
+		/* in pixels, not in em: the heading's smaller letters must not make its columns narrower than the rows' */
+		grid-template-columns: minmax(0, 1fr) repeat(4, 94px) 94px 58px;
 		align-items: center;
 		gap: 2px 4px;
 	}
-	.bg.head {
+	.bg.bhead {
 		margin: 12px 0 2px;
 		font-size: 12px;
 		font-weight: 600;
 		color: var(--muted);
 	}
-	.bg.head span:first-child {
+	.bg.bhead span:first-child {
 		padding-inline-start: 8px;
 	}
-	.bg.head small {
+	.bg.bhead small {
 		display: block;
 		font-size: 10px;
 		font-weight: 700;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
 	}
-	.bg.head .dot {
+	.bg.bhead .dot {
 		display: inline-block;
 		margin-inline-end: 4px;
 	}
@@ -769,20 +770,43 @@
 		padding-inline-start: 8px;
 	}
 	.bg .tn,
-	.pf {
+	.bothb .seg.pf {
 		display: none;
 	}
-	.bg.ghead .gtools,
-	.bg.row > .icon {
+	/* the single block's rules put the tools into its fifth column: here they stand in the last one */
+	.bothb .bg > .gtools,
+	.bothb .bg.row > .icon {
+		grid-column: auto;
+		grid-row: auto;
 		justify-self: end;
+	}
+	.bothb .bg > .ncell {
+		grid-column: auto;
+		grid-row: auto;
 	}
 	/* a phone has room for two people in one of the two — the plan or the fact — and their sum */
 	@media (max-width: 760px) {
+		/* a category's name takes a line of its own: under it — one number for each of the two and their sum */
 		.bg {
-			grid-template-columns: minmax(0, 1fr) 4.9em 4.9em 4.4em 26px;
-			font-size: 14px;
+			grid-template-columns: 1fr 1fr 1fr 26px;
 		}
-		.pf {
+		.bothb .bg > .ncell,
+		.bg.total > span:first-child {
+			grid-column: 1 / 4;
+			grid-row: 1;
+		}
+		.bothb .bg.row > .icon,
+		.bothb .bg > .gtools {
+			grid-column: 4;
+			grid-row: 1;
+		}
+		.bg.bhead > span:first-child {
+			display: none;
+		}
+		.bg.row {
+			padding-bottom: 4px;
+		}
+		.bothb .seg.pf {
 			display: grid;
 			width: 150px;
 		}
@@ -792,12 +816,9 @@
 		.bg .tw,
 		.bothb:not(.showplan) .bg .pc,
 		.bothb.showplan .bg .fc,
-		.bg.head small,
+		.bg.bhead small,
 		.bg .gadd {
 			display: none;
-		}
-		.bg.ghead .gtools {
-			grid-column: auto;
 		}
 	}
 	.mergerow {
