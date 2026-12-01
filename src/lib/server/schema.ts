@@ -225,6 +225,32 @@ export const tagLinks = sqliteTable(
 );
 
 /**
+ * A part of a category's month that belongs to a tag (3.12.2026): the category «Обслуживание» keeps the whole sum,
+ * and under it — how much of it went to each car. A person's plan and fact of the category, by tag; what the tags do
+ * not cover stays «without a tag».
+ */
+export const categoryTagMonths = sqliteTable(
+	'category_tag_months',
+	{
+		categoryId: integer()
+			.notNull()
+			.references(() => categories.id),
+		personId: integer()
+			.notNull()
+			.references(() => people.id),
+		month: text().notNull(),
+		tagId: integer()
+			.notNull()
+			.references(() => tags.id),
+		planExpr: text(),
+		plan: integer(),
+		factExpr: text(),
+		fact: integer()
+	},
+	(t) => [primaryKey({ columns: [t.categoryId, t.personId, t.month, t.tagId] }), index('category_tag_months_month').on(t.month)]
+);
+
+/**
  * A comment on a number (2.12.2026, as a note on a cell of a spreadsheet): the key says which number it is —
  * «cell:<category>:<person>:<month>:plan|fact», «trip:<article>:<person>:ils|cur», «trip:<article>:plan». A line of the
  * balance, a planned payment and a future expense keep their comment in their own `note`.

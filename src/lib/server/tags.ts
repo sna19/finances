@@ -15,7 +15,7 @@ export function tagsOf(db: Database.Database, kind: TagKind): Map<number, number
 }
 
 /** The tag of a name: the one that is there (whatever its case), or a new one */
-function tagId(db: Database.Database, name: string): number {
+export function tagId(db: Database.Database, name: string): number {
 	const have = listTags(db).find((t) => t.name.toLowerCase() === name.toLowerCase());
 	return have ? have.id : Number(db.prepare('insert into tags (name) values (?)').run(name).lastInsertRowid);
 }
@@ -29,11 +29,11 @@ export function setTags(db: Database.Database, kind: TagKind, refId: number, nam
 		db.prepare('delete from tag_links where kind = ? and ref_id = ?').run(kind, refId);
 		const add = db.prepare('insert or ignore into tag_links (tag_id, kind, ref_id) values (?, ?, ?)');
 		for (const n of clean as string[]) add.run(tagId(db, n), kind, refId);
-		db.prepare('delete from tags where id not in (select tag_id from tag_links)').run();
+		db.prepare('delete from tags where id not in (select tag_id from tag_links) and id not in (select tag_id from category_tag_months)').run();
 	})();
 }
 
 export function dropTags(db: Database.Database, kind: TagKind, refId: number) {
 	db.prepare('delete from tag_links where kind = ? and ref_id = ?').run(kind, refId);
-	db.prepare('delete from tags where id not in (select tag_id from tag_links)').run();
+	db.prepare('delete from tags where id not in (select tag_id from tag_links) and id not in (select tag_id from category_tag_months)').run();
 }

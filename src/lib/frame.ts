@@ -52,6 +52,16 @@ export interface Cell {
 	/** switched off for this month: the plan is kept but not counted */
 	off?: boolean;
 }
+/** A part of a category's month under a tag: a person's plan and fact of it */
+export interface TagCell {
+	categoryId: number;
+	personId: number;
+	tagId: number;
+	planExpr: string | null;
+	plan: number | null;
+	factExpr: string | null;
+	fact: number | null;
+}
 export interface FrameRow {
 	cat: Category;
 	cell: Cell | null;

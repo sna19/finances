@@ -10,6 +10,7 @@
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Check from '@lucide/svelte/icons/check';
+	import X from '@lucide/svelte/icons/x';
 	import type { Tag } from '#lib/tags.js';
 	import { foldStore } from '#lib/groups.js';
 	import Money from '#lib/Money.svelte';
@@ -20,7 +21,7 @@
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
-	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame } from '#lib/frame.js';
+	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame, type TagCell } from '#lib/frame.js';
 	import { fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
@@ -43,10 +44,13 @@
 		cells: Cell[];
 		money: { personId: number; income: number; received: number; charged: number; settled: number; future: number }[];
 		source: string | null;
+		sourceNext: string | null;
 		split: Split;
 		tags: Tag[];
 		catTags: Record<number, number[]>;
 		due: { goalId: number; name: string; amount: number; personId: number; categoryId: number | null }[];
+		tagCells: TagCell[];
+		incomes: { id: number; personId: number; label: string; expr: string | null; amount: number | null }[];
 	}
 	let data = $state<Data | null>(null);
 	let problem = $state<string | null>(null);
@@ -220,12 +224,47 @@
 	const tagsOf = (c: Category) => data?.catTags[c.id] ?? [];
 	const tagName = (id: number) => data?.tags.find((x) => x.id === id)?.name ?? '';
 	let onlyTag = $state<number | null>(null);
-	const hidden = (c: Category) => onlyTag !== null && !tagsOf(c).includes(onlyTag);
-	/** what stands under a tag this month: the plan of everybody, and beside it what is already spent */
+	const partsOf = (catId: number) => (data?.tagCells ?? []).filter((c) => c.categoryId === catId);
+	const hidden = (c: Category) => onlyTag !== null && !tagsOf(c).includes(onlyTag) && !partsOf(c.id).some((x) => x.tagId === onlyTag);
+	/**
+	 * What stands under a tag this month: the parts written under categories, and the whole of a category that carries
+	 * the tag itself where no part of it is written
+	 */
 	const tagSum = (id: number) => {
-		const ids = new Set(Object.entries(data?.catTags ?? {}).filter(([, t]) => t.includes(id)).map(([c]) => Number(c)));
-		return (data?.cells ?? []).filter((c) => ids.has(c.categoryId)).reduce((n, c) => ({ plan: n.plan + (c.plan ?? 0), fact: n.fact + (c.fact ?? 0) }), { plan: 0, fact: 0 });
+		const parts = (data?.tagCells ?? []).filter((c) => c.tagId === id);
+		const split = new Set(parts.map((c) => `${c.categoryId}:${c.personId}`));
+		const whole = (data?.cells ?? []).filter((c) => (data?.catTags[c.categoryId] ?? []).includes(id) && !split.has(`${c.categoryId}:${c.personId}`));
+		return [...parts, ...whole].reduce((n, c) => ({ plan: n.plan + (c.plan ?? 0), fact: n.fact + (c.fact ?? 0) }), { plan: 0, fact: 0 });
 	};
+	const usedTags = $derived((data?.tags ?? []).filter((x) => Object.values(data!.catTags).some((t) => t.includes(x.id)) || data!.tagCells.some((c) => c.tagId === x.id)));
+	/**
+	 * A category's month by tag (owner 3.12.2026: «для категории выбрать тег и написать для этого тега сумму… под
+	 * категорией открыть подсписок… по умолчанию разбивка свёрнута»): the category keeps the whole sum, the rows under
+	 * it — how much of it belongs to each tag; what the tags do not cover shows as «без тега».
+	 */
+	let openParts = $state<number[]>([]);
+	let draftParts = $state<Record<number, string[]>>({});
+	let newPart = $state('');
+	const toggleParts = (id: number) => (openParts = openParts.includes(id) ? openParts.filter((x) => x !== id) : [...openParts, id]);
+	const partNames = (catId: number) => [...new Set([...partsOf(catId).map((c) => tagName(c.tagId)), ...(draftParts[catId] ?? [])])].filter(Boolean);
+	const partCell = (catId: number, personId: number, tag: string) => partsOf(catId).find((c) => c.personId === personId && tagName(c.tagId).toLowerCase() === tag.toLowerCase());
+	async function setPart(personId: number, categoryId: number, tag: string, patch: { planExpr?: string; factExpr?: string }): Promise<string | null> {
+		try {
+			data = await api('/api/frame', { action: 'tagcell', month: ui.month, personId, categoryId, tag, ...patch });
+			return null;
+		} catch (e) {
+			return (e as Error).message;
+		}
+	}
+	function addPart(catId: number) {
+		const name = newPart.trim().replace(/^#/, '');
+		if (!name) return;
+		draftParts[catId] = [...new Set([...(draftParts[catId] ?? []), name])];
+		newPart = '';
+	}
+	/** of a person's number of the category, what no tag covers */
+	const rest = (catId: number, personId: number, what: 'plan' | 'fact') =>
+		((data?.cells ?? []).find((c) => c.categoryId === catId && c.personId === personId)?.[what] ?? 0) - partsOf(catId).filter((c) => c.personId === personId).reduce((n, c) => n + (c[what] ?? 0), 0);
 	const cellsOf = (catId: number, personId?: number) => (data?.cells ?? []).filter((c) => c.categoryId === catId && (personId === undefined || c.personId === personId) && (c.plan || c.fact));
 	/** paid: every planned number of the row (of the person, or of everybody when both are shown) is ticked */
 	const isPaid = (catId: number, personId?: number) => {
@@ -253,6 +292,23 @@
 		if (err) return void (problem = err);
 		const key = cellKey(g.categoryId, g.personId, ui.month, 'plan');
 		await saveComment(key, [comments.map[key], `${g.name} ${g.amount / 100}`].filter(Boolean).join('\n'));
+	}
+	// ── the month's incomes, by name (owner 3.12.2026: «где ввести предварительный доход месяца? не просто доход, а
+	// список доходов с названиями»): the same lines the balance keeps under «Доходы» — one list, seen from both screens
+	const shownPeople = $derived((data?.people ?? []).filter((p) => ui.view === 'all' || p.id === ui.view));
+	const incomesOf = (id: number) => (data?.incomes ?? []).filter((l) => l.personId === id);
+	async function income(body: Record<string, unknown>): Promise<string | null> {
+		try {
+			const r = await api('/api/lines', body);
+			await load();
+			if (body.action === 'add') {
+				await tick();
+				document.querySelector<HTMLInputElement>(`[data-income="${r.line.id}"]`)?.focus();
+			}
+			return null;
+		} catch (e) {
+			return (e as Error).message;
+		}
 	}
 	let tagDraft = $state('');
 	let mergeInto = $state<number | ''>('');
@@ -390,8 +446,8 @@
 				<button onclick={() => addCategory(f.personId, null)}><Plus size={16} /> {t('cat.add')}</button>
 			</div>
 		{:else}
-			{#if !hasPlan(f) && data?.source}
-				<p class="note banner">{t('frame.noplan')} <button onclick={() => act({ action: 'copyPlan', personId: f.personId })}>{t('frame.copy')} {monthName(data.source)}</button></p>
+			{#if !hasPlan(f) && (data?.source || data?.sourceNext)}
+				<p class="note banner">{t('frame.noplan')} {#each [data.source, data.sourceNext].filter((m): m is string => !!m) as m (m)}<button onclick={() => act({ action: 'copyPlan', personId: f.personId, from: m })}>{t('frame.copy')} {monthName(m)}</button>{' '}{/each}</p>
 			{/if}
 			<div class="grid head">
 				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')} <HelpIcon topic="categories.paid" size={15} /></span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
@@ -433,6 +489,7 @@
 							<span class="r num run">{r.fact ? fmt(r.runningFact, i18n.locale) : ''}</span>
 							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
 						</div>
+						{#if openParts.includes(r.cat.id)}{@render parts(r.cat, [f.personId], 'grid')}{/if}
 					{/each}
 				</div>
 			{/each}
@@ -462,11 +519,40 @@
 
 {#snippet marks(c: Category, personId: number | undefined)}
 	{#if manualOff(c.id)}<button class="ev offb" title={t('cat.off.on')} onclick={() => switchOff(c.id)}>{t('cat.off')}</button>{/if}
+	<button class="tg ptog" class:on={openParts.includes(c.id)} aria-expanded={openParts.includes(c.id)} title={t('cat.tagsplit')} aria-label="{t('cat.tagsplit')}: {c.name}" onclick={() => toggleParts(c.id)}>#{new Set(partsOf(c.id).map((x) => x.tagId)).size || ''}</button>
 	{#each tagsOf(c) as tg (tg)}<button class="tg" onclick={() => (onlyTag = onlyTag === tg ? null : tg)}>#{tagName(tg)}</button>{/each}
 	{#if cellsOf(c.id, personId).length}
 		{@const done = isPaid(c.id, personId)}
 		<button class="paid" class:on={done} role="checkbox" aria-checked={done} aria-label="{t('cat.paid')}: {c.name}" title={t('cat.paid')} onclick={() => togglePaid(c.id, personId)}>{#if done}<Check size={13} />{/if}</button>
 	{/if}
+{/snippet}
+
+{#snippet parts(c: Category, pids: number[], kind: 'grid' | 'bg')}
+	{@const names = partNames(c.id)}
+	<div class="parts">
+		{#each names as tg (tg)}
+			<div class="{kind} prow">
+				<span class="ncell ptag">#{tg}</span>
+				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'pc' : ''}><AmountInput quiet col="tp-{pid}" label="{t('frame.plan')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.plan ?? null} expr={partCell(c.id, pid, tg)?.planExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { planExpr: x })} /></span>{/each}
+				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'fc' : ''}><AmountInput col="tf-{pid}" label="{t('frame.fact')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.fact ?? null} expr={partCell(c.id, pid, tg)?.factExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { factExpr: x })} /></span>{/each}
+				{#if kind === 'bg'}<span class="r num tn">{fmt(pids.reduce((n, pid) => n + (partCell(c.id, pid, tg)?.[val] ?? 0), 0) || null, i18n.locale)}</span><span class="tw"></span><span></span>{:else}<span class="left"></span><span class="run"></span><span></span>{/if}
+			</div>
+		{/each}
+		{#if names.length && pids.some((pid) => rest(c.id, pid, 'plan') || rest(c.id, pid, 'fact'))}
+			<div class="{kind} prow restrow">
+				<span class="ncell ptag">{t('cat.untagged')}</span>
+				{#each pids as pid (pid)}<span class="r num {kind === 'bg' ? 'pc' : ''}">{rest(c.id, pid, 'plan') ? fmt(rest(c.id, pid, 'plan'), i18n.locale) : ''}</span>{/each}
+				{#each pids as pid (pid)}<span class="r num {kind === 'bg' ? 'fc' : ''}">{rest(c.id, pid, 'fact') ? fmt(rest(c.id, pid, 'fact'), i18n.locale) : ''}</span>{/each}
+				{#if kind === 'bg'}<span class="tn"></span><span class="tw"></span><span></span>{:else}<span class="left"></span><span class="run"></span><span></span>{/if}
+			</div>
+		{/if}
+		<form class="padd" onsubmit={(e) => (e.preventDefault(), addPart(c.id))}>
+			<input list="cattags" bind:value={newPart} placeholder={t('cat.tag.new')} aria-label={t('cat.tag.new')} autocomplete="off" />
+			<button class="icon" aria-label={t('cat.tag.new')}><Plus size={16} /></button>
+			<HelpIcon topic="categories.tagsplit" size={15} />
+			<datalist id="cattags">{#each data?.tags ?? [] as tg (tg.id)}<option value={tg.name}></option>{/each}</datalist>
+		</form>
+	</div>
 {/snippet}
 
 {#snippet both()}
@@ -485,6 +571,9 @@
 				<button onclick={() => addCategory(frames[0].personId, null, true)}><Plus size={16} /> {t('cat.addGroup')}</button>
 			</div>
 		{:else}
+			{#if !frames.some(hasPlan) && (data.source || data.sourceNext)}
+				<p class="note banner">{t('frame.noplan')} {#each [data.source, data.sourceNext].filter((m): m is string => !!m) as m (m)}<button onclick={() => act({ action: 'copyPlan', from: m })}>{t('frame.copy')} {monthName(m)}</button>{' '}{/each}</p>
+			{/if}
 			<div class="bg bhead">
 				<span>{t('frame.cat')}</span>
 				{#each frames as f (f.personId)}<span class="r pc" style:--c={tint(person(f.personId))}><small>{t('frame.plan')}</small><span class="dot"></span>{person(f.personId)?.name}</span>{/each}
@@ -535,6 +624,7 @@
 							<span class="r num tw {sign(sum(plans) - sum(facts))}">{sum(plans) || sum(facts) ? fmt(sum(plans) - sum(facts), i18n.locale, { sign: true }) : ''}</span>
 							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
 						</div>
+						{#if openParts.includes(r.cat.id)}{@render parts(r.cat, frames.map((f) => f.personId), 'bg')}{/if}
 					{/each}
 				</div>
 			{/each}
@@ -594,10 +684,10 @@
 				{/each}
 			</div>
 		{/if}
-		{#if data.tags.some((x) => Object.values(data!.catTags).some((t) => t.includes(x.id)))}
+		{#if usedTags.length}
 			<div class="strip">
 				<HelpIcon topic="categories.tags" size={15} />
-				{#each data.tags.filter((x) => Object.values(data!.catTags).some((t) => t.includes(x.id))) as tg (tg.id)}
+				{#each usedTags as tg (tg.id)}
 					{@const sm = tagSum(tg.id)}
 					<button class:on={onlyTag === tg.id} onclick={() => (onlyTag = onlyTag === tg.id ? null : tg.id)}>#{tg.name} <Money value={sm.fact || sm.plan} cents="none" /></button>
 				{/each}
@@ -612,6 +702,25 @@
 			</nav>
 		{/if}
 	{/if}
+	<section class="card inc">
+		<header>
+			<h2>{t('frame.incomes')} <HelpIcon topic="frame.incomes" /></h2>
+			<b><Money value={shownPeople.reduce((n, p) => n + incomesOf(p.id).reduce((k, l) => k + (l.amount ?? 0), 0), 0)} /></b>
+		</header>
+		{#each shownPeople as p (p.id)}
+			<div class="incp" style:--c={tint(p)}>
+				{#if shownPeople.length > 1}<p class="incwho"><span class="dot"></span>{p.name}</p>{/if}
+				{#each incomesOf(p.id) as l (l.id)}
+					<div class="irow">
+						<input class="name" data-income={l.id} value={l.label} maxlength="80" placeholder={t('frame.income.name')} aria-label={t('frame.income.name')} onchange={(e) => income({ action: 'edit', id: l.id, label: e.currentTarget.value }).then((err) => (problem = err))} />
+						<AmountInput col="inc-{p.id}" label="{t('frame.incomes')}: {l.label}" value={l.amount} expr={l.expr} onCommit={(x) => income({ action: 'edit', id: l.id, expr: x })} />
+						<button class="icon" aria-label="{t('line.delete')}: {l.label}" onclick={() => income({ action: 'delete', id: l.id }).then((err) => (problem = err))}><X size={14} /></button>
+					</div>
+				{/each}
+				<button class="addinc" onclick={() => income({ action: 'add', month: ui.month, personId: p.id, section: 'income' }).then((err) => (problem = err))}><Plus size={14} /> {t('frame.income.add')}</button>
+			</div>
+		{/each}
+	</section>
 	{#if ui.view === 'all'}
 		<section class="card">
 			<h2>{t('frame.family')}</h2>
@@ -725,6 +834,84 @@
 {/if}
 
 <style>
+	.inc {
+		max-width: 600px;
+		box-sizing: border-box;
+	}
+	.inc > header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.inc h2 {
+		margin: 0;
+	}
+	.incwho {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 8px 0 2px;
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.irow {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 7em 26px;
+		align-items: center;
+		gap: 4px;
+	}
+	.addinc {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 32px;
+		padding: 0 4px;
+		border: none;
+		background: none;
+		color: var(--muted);
+		font-size: 13px;
+		cursor: pointer;
+	}
+	/* a category's month by tag: paler rows under the category, in the same columns */
+	.parts {
+		margin: 0 0 6px;
+		padding-inline-start: 14px;
+		border-inline-start: 2px solid var(--line);
+	}
+	.ptag {
+		padding-inline-start: 6px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.restrow {
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.padd {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 2px 0 4px;
+	}
+	.padd input {
+		width: 9em;
+		min-height: 32px;
+		padding: 0 8px;
+		border: 1px dashed var(--line);
+		border-radius: 8px;
+		background: none;
+		font-size: 13px;
+	}
+	.ptog {
+		min-width: 20px;
+		opacity: 0.75;
+	}
+	.ptog.on {
+		background: var(--text);
+		color: var(--bg);
+		opacity: 1;
+	}
 	.strip {
 		display: flex;
 		flex-wrap: wrap;

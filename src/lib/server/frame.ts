@@ -1,13 +1,14 @@
 import type Database from 'better-sqlite3';
 import { personBalance } from '../balance.js';
-import { dueIn, EVERY, STARTER, type Category, type Cell } from '../frame.js';
+import { dueIn, EVERY, STARTER, type Category, type Cell, type TagCell } from '../frame.js';
+import { cleanTag } from '../tags.js';
 import { evalAmount, isMonth } from '../money.js';
 import { InputError, listPeople, monthLines } from './budget.js';
 import { goalsTotal, nextDue } from '../goals.js';
 import { DEFAULT_SPLIT, isSplit, type Split } from '../shared.js';
 import { listGoals } from './goals.js';
 import { moveCellComments } from './comments.js';
-import { dropTags, listTags, setTags, tagsOf } from './tags.js';
+import { dropTags, listTags, setTags, tagId, tagsOf } from './tags.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
@@ -38,9 +39,10 @@ export function getFrame(db: Database.Database, month: string) {
 		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed, settled, future };
 	});
 	const source = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
+	const sourceNext = (db.prepare('select min(month) as m from category_months where month > ? and plan is not null').get(month) as { m: string | null }).m;
 	// 3.12.2026, the planner folded into the categories: the tags on them, and the future expenses due this month
 	const due = goals.filter((g) => !g.done && nextDue(g, month) === month).map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId, categoryId: g.categoryId ?? null }));
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due };
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income') };
 }
 
 /** How the family's shared expenses are split between the two; in halves until they say otherwise */
@@ -111,10 +113,14 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 	return { categoryId: c.id, personId: pid, ...next, paid: !!next.paid, off: !!next.off };
 }
 
-/** The frame of the latest earlier month into this one: plans only, and only where this month has none yet */
-export function copyPlan(db: Database.Database, month: string, personId?: number): number {
+/**
+ * A month's frame into this one: plans only, and only where this month has none yet. The source is the month given
+ * (any other month — an earlier or a later one: owner 3.12.2026, «выставил суммы в декабре; как применить их к
+ * ноябрю?»), or the latest earlier month that has a plan.
+ */
+export function copyPlan(db: Database.Database, month: string, personId?: number, from?: unknown): number {
 	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
-	const src = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
+	const src = isMonth(from) && from !== month ? from : (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
 	if (!src) return 0;
 	const rows = db
 		.prepare(
@@ -127,10 +133,11 @@ export function copyPlan(db: Database.Database, month: string, personId?: number
 		 on conflict (category_id, person_id, month) do update set plan_expr = excluded.plan_expr, plan = excluded.plan, off = excluded.off where category_months.plan is null`
 	);
 	// what is paid once in several months: only in a month it falls in, from the last time each person planned it
-	const earlier = db.prepare(`select person_id as pid, plan_expr as planExpr, plan from category_months where category_id = ? and month < ? and plan is not null ${personId ? 'and person_id = ?' : ''} order by month desc`);
+	// from a later month there is no «last time» behind: what that month itself holds is taken
+	const earlier = db.prepare(`select person_id as pid, plan_expr as planExpr, plan from category_months where category_id = ? and month ${src > month ? '= ?' : '< ?'} and plan is not null ${personId ? 'and person_id = ?' : ''} order by month desc`);
 	for (const c of listCategories(db).filter((x) => !x.archived && !x.isGroup && x.every > 1 && dueIn(x, month))) {
 		const seen = new Set<number>();
-		for (const r of earlier.all(...(personId ? [c.id, month, personId] : [c.id, month])) as { pid: number; planExpr: string | null; plan: number }[]) {
+		for (const r of earlier.all(...(personId ? [c.id, src > month ? src : month, personId] : [c.id, src > month ? src : month])) as { pid: number; planExpr: string | null; plan: number }[]) {
 			if (seen.has(r.pid)) continue;
 			seen.add(r.pid);
 			rows.push({ id: c.id, ...r });
@@ -198,6 +205,45 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 	return c.id;
 }
 
+export const monthTagCells = (db: Database.Database, month: string) =>
+	db.prepare(`select category_id as categoryId, person_id as personId, tag_id as tagId, plan_expr as planExpr, plan, fact_expr as factExpr, fact from category_tag_months where month = ?`).all(month) as TagCell[];
+
+/**
+ * A part of a category's month under a tag (owner 3.12.2026: «для категории выбрать тег и написать для этого тега
+ * сумму; категория расскажет, сколько в общем»): a person's plan or fact of the category that belongs to the tag,
+ * typed as amounts are. The tag is given by its name and made when new; both sums emptied — the part is gone.
+ */
+export function setTagCell(db: Database.Database, b: Record<string, unknown>): TagCell | null {
+	if (!isMonth(b.month)) throw new InputError('month must be YYYY-MM');
+	const c = category(db, b.categoryId);
+	const pid = person(db, b.personId);
+	if (c.isGroup) throw new InputError('Разбивка по тегам — у категории, не у группы');
+	const name = cleanTag(b.tag);
+	if (!name) throw new InputError('Тег — одно слово до 30 знаков: буквы, цифры, «_», «-»');
+	const tid = tagId(db, name);
+	const cur = db.prepare('select plan_expr as planExpr, plan, fact_expr as factExpr, fact from category_tag_months where category_id = ? and person_id = ? and month = ? and tag_id = ?').get(c.id, pid, b.month, tid) as Omit<TagCell, 'categoryId' | 'personId' | 'tagId'> | undefined;
+	const next = { planExpr: cur?.planExpr ?? null, plan: cur?.plan ?? null, factExpr: cur?.factExpr ?? null, fact: cur?.fact ?? null };
+	for (const k of ['plan', 'fact'] as const) {
+		const typed = b[`${k}Expr`];
+		if (typed === undefined) continue;
+		const text = typed === null ? '' : String(typed).trim().slice(0, 2000);
+		const value = evalAmount(text);
+		if (text && value === null) throw new InputError('Сумма — число или сумма чисел: 120+35.5');
+		next[`${k}Expr`] = text || null;
+		next[k] = value;
+	}
+	if (next.plan === null && next.fact === null) {
+		db.prepare('delete from category_tag_months where category_id = ? and person_id = ? and month = ? and tag_id = ?').run(c.id, pid, b.month, tid);
+		db.prepare('delete from tags where id not in (select tag_id from tag_links) and id not in (select tag_id from category_tag_months)').run();
+		return null;
+	}
+	db.prepare(
+		`insert into category_tag_months (category_id, person_id, month, tag_id, plan_expr, plan, fact_expr, fact) values (@cid, @pid, @month, @tid, @planExpr, @plan, @factExpr, @fact)
+		 on conflict (category_id, person_id, month, tag_id) do update set plan_expr = @planExpr, plan = @plan, fact_expr = @factExpr, fact = @fact`
+	).run({ cid: c.id, pid, month: b.month, tid, ...next });
+	return { categoryId: c.id, personId: pid, tagId: tid, ...next };
+}
+
 /**
  * A category's plan of a month divided in halves between the people: what all of them planned together, in equal
  * parts (the odd agora to the first). The planner's «пополам», now a deed on a category.
@@ -242,6 +288,7 @@ export function removeCategories(db: Database.Database, ids: unknown): { deleted
 	}
 	const used = (id: number) =>
 		!!db.prepare('select 1 from category_months where category_id = ? limit 1').get(id) ||
+		!!db.prepare('select 1 from category_tag_months where category_id = ? limit 1').get(id) ||
 		!!db.prepare('select 1 from goals where category_id = ? limit 1').get(id) ||
 		!!db.prepare('select 1 from plan_items where category_id = ? limit 1').get(id);
 	const out = { deleted: 0, archived: 0 };
@@ -303,6 +350,15 @@ export function mergeCategories(db: Database.Database, fromId: unknown, intoId: 
 		db.prepare('update plan_items set category_id = ? where category_id = ?').run(into.id, from.id);
 		db.prepare('update categories set parent_id = ? where parent_id = ?').run(into.id, from.id);
 		moveCellComments(db, from.id, into.id);
+		// the parts under tags go along; where both had a part of one tag, the sums add up
+		db.prepare(
+			`insert into category_tag_months (category_id, person_id, month, tag_id, plan_expr, plan, fact_expr, fact)
+			 select ?, person_id, month, tag_id, plan_expr, plan, fact_expr, fact from category_tag_months where category_id = ?
+			 on conflict (category_id, person_id, month, tag_id) do update set
+			   plan = coalesce(category_tag_months.plan, 0) + coalesce(excluded.plan, 0), plan_expr = null,
+			   fact = coalesce(category_tag_months.fact, 0) + coalesce(excluded.fact, 0), fact_expr = null`
+		).run(into.id, from.id);
+		db.prepare('delete from category_tag_months where category_id = ?').run(from.id);
 		if (from.shared && !into.shared) db.prepare('update categories set shared = 1 where id = ?').run(into.id);
 		db.prepare('delete from categories where id = ?').run(from.id);
 	})();

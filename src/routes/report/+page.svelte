@@ -4,10 +4,12 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
+	import Money from '#lib/Money.svelte';
+	import { addMonths, thisMonth } from '#lib/money.js';
 	import type { Category } from '#lib/frame.js';
 	import { personReport, reportMonths, type MonthCell, type PersonReport, type ReportValue } from '#lib/report.js';
 	import { colorOf } from '#lib/palette.js';
-	import { i18n, t } from '#lib/i18n.svelte.js';
+	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
 
 	/**
@@ -20,7 +22,59 @@
 		name: string;
 		color: string;
 	}
-	let data = $state<{ people: Person[]; categories: Category[]; cells: MonthCell[] } | null>(null);
+	interface TagCell {
+		tagId: number;
+		categoryId: number;
+		personId: number;
+		month: string;
+		plan: number | null;
+		fact: number | null;
+	}
+	let data = $state<{ people: Person[]; categories: Category[]; cells: MonthCell[]; tags: { id: number; name: string }[]; tagCells: TagCell[] } | null>(null);
+	/**
+	 * By tag (owner 3.12.2026: «увидеть все теги, собранные суммы со всех месяцев… специфический месяц, или за весь
+	 * год, или за три года, за весь период»): what stands under each tag over a stretch of time — a month, the last
+	 * twelve, the last thirty-six, or everything — for each of the two and together; a tag opens into its categories.
+	 */
+	let span = $state<'month' | 'year' | 'y3' | 'all'>('year');
+	let tagMonth = $state('');
+	let tagOpen = $state<number | null>(null);
+	const tagMonths = $derived([...new Set((data?.tagCells ?? []).map((c) => c.month))].sort());
+	const byTag = $derived.by(() => {
+		if (!data) return [];
+		const latest = tagMonths.at(-1) ?? thisMonth();
+		const from = span === 'all' ? '' : span === 'month' ? tagMonth || latest : addMonths(thisMonth(), span === 'year' ? -11 : -35);
+		const to = span === 'month' ? tagMonth || latest : '9999-12';
+		const people = data.people.filter((p) => ui.view === 'all' || p.id === ui.view);
+		const cells = data.tagCells.filter((c) => c.month >= from && c.month <= to && people.some((p) => p.id === c.personId) && c[value]);
+		return data.tags
+			.map((tg) => {
+				const mine = cells.filter((c) => c.tagId === tg.id);
+				const cats = new Map<number, number>();
+				for (const c of mine) cats.set(c.categoryId, (cats.get(c.categoryId) ?? 0) + (c[value] ?? 0));
+				return {
+					id: tg.id,
+					name: tg.name,
+					people: people.map((p) => mine.filter((c) => c.personId === p.id).reduce((n, c) => n + (c[value] ?? 0), 0)),
+					total: mine.reduce((n, c) => n + (c[value] ?? 0), 0),
+					// by group, and inside a group by category: where under the tag the money went
+					groups: (() => {
+						const gs = new Map<number, { id: number; name: string; sum: number; cats: { id: number; name: string; sum: number }[] }>();
+						for (const [id, sum] of cats) {
+							const c = data!.categories.find((x) => x.id === id);
+							const g = c?.parentId ? data!.categories.find((x) => x.id === c.parentId) : undefined;
+							const cur = gs.get(g?.id ?? 0) ?? { id: g?.id ?? 0, name: g?.name ?? '', sum: 0, cats: [] };
+							cur.sum += sum;
+							cur.cats.push({ id, name: c?.name ?? '—', sum });
+							gs.set(cur.id, cur);
+						}
+						return [...gs.values()].map((g) => ({ ...g, cats: g.cats.sort((x, y) => y.sum - x.sum) })).sort((x, y) => y.sum - x.sum);
+					})()
+				};
+			})
+			.filter((r) => r.total)
+			.sort((a, b) => b.total - a.total);
+	});
 	let problem = $state<string | null>(null);
 	let value = $state<ReportValue>('fact');
 	let last = $state<number | null>(6);
@@ -180,12 +234,116 @@
 				</div>
 			</section>
 		{/if}
+		{#if data.tagCells.length}
+			{@const people = data.people.filter((p) => ui.view === 'all' || p.id === ui.view)}
+			<section class="person tagsec" aria-label={t('report.tags')}>
+				<h2>{t('report.tags')} <HelpIcon topic="report.tags" /></h2>
+				<div class="spans">
+					<div class="seg small" role="radiogroup" aria-label={t('report.tags')}>
+						{#each ['month', 'year', 'y3', 'all'] as k (k)}<button role="radio" aria-checked={span === k} class:on={span === k} onclick={() => (span = k as typeof span)}>{t(`span.${k}` as Key)}</button>{/each}
+					</div>
+					{#if span === 'month'}
+						<select value={tagMonth || tagMonths.at(-1)} onchange={(e) => (tagMonth = e.currentTarget.value)} aria-label={t('span.month')}>
+							{#each [...tagMonths].reverse() as m (m)}<option value={m}>{monthName(m)}</option>{/each}
+						</select>
+					{/if}
+				</div>
+				{#if byTag.length}
+					<table class="tagt">
+						<thead>
+							<tr><th></th>{#if people.length > 1}{#each people as p (p.id)}<th><span class="dot" style:--c={tint(p)}></span> {p.name}</th>{/each}{/if}<th>{t('report.total')}</th></tr>
+						</thead>
+						<tbody>
+							{#each byTag as r (r.id)}
+								<tr class="tagrow" class:on={tagOpen === r.id} onclick={() => (tagOpen = tagOpen === r.id ? null : r.id)}>
+									<th>#{r.name}</th>{#if people.length > 1}{#each r.people as x, i (i)}<td><Money value={x || null} cents="none" /></td>{/each}{/if}<td class="tot"><Money value={r.total} cents="none" /></td>
+								</tr>
+								{#if tagOpen === r.id}
+									{#each r.groups as g (g.id)}
+										{#if g.name}<tr class="sub grp"><th>{g.name}</th>{#if people.length > 1}{#each people as p (p.id)}<td></td>{/each}{/if}<td><Money value={g.sum} cents="none" /></td></tr>{/if}
+										{#each g.cats as c (c.id)}
+											<tr class="sub" class:deep={!!g.name}><th>{c.name}</th>{#if people.length > 1}{#each people as p (p.id)}<td></td>{/each}{/if}<td><Money value={c.sum} cents="none" /></td></tr>
+										{/each}
+									{/each}
+								{/if}
+							{/each}
+						</tbody>
+					</table>
+				{:else}
+					<p class="note">{t('report.tags.none')}</p>
+				{/if}
+			</section>
+		{/if}
 		{#if ui.view === 'all' && together && reports.filter((r) => r.rows.length).length > 1}{@render table(together, reports.length + 1)}{/if}
 		{#each shown as r (r.personId)}{@render table(r, reports.indexOf(r))}{/each}
 	{/if}
 {/if}
 
 <style>
+	.tagsec {
+		max-width: 620px;
+		box-sizing: border-box;
+	}
+	.spans {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin: 8px 0;
+	}
+	.spans .seg {
+		flex: 1;
+		min-width: 240px;
+	}
+	.spans select {
+		min-height: 36px;
+		padding: 0 8px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+	}
+	.tagt {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 14px;
+	}
+	.tagt th,
+	.tagt td {
+		padding: 8px 4px;
+		border-bottom: 1px solid var(--line);
+		text-align: end;
+		font-weight: 400;
+	}
+	.tagt thead th {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.tagt tbody th {
+		text-align: start;
+		font-weight: 600;
+	}
+	.tagt .tot {
+		font-weight: 700;
+	}
+	.tagrow {
+		cursor: pointer;
+	}
+	.tagrow.on th,
+	.tagrow.on td {
+		background: var(--bg);
+	}
+	.tagt .grp th {
+		font-weight: 600;
+		color: var(--text);
+	}
+	.tagt .deep th {
+		padding-inline-start: 34px;
+	}
+	.tagt .sub th {
+		padding-inline-start: 18px;
+		font-weight: 400;
+		color: var(--muted);
+	}
 	.head {
 		margin: 8px 0 12px;
 	}
