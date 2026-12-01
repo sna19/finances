@@ -107,6 +107,33 @@
 	/** switched off by hand for this month: the sum stays, the month does not count it (for the one shown, or for both) */
 	const planned = (catId: number) => (data?.cells ?? []).filter((c) => c.categoryId === catId && c.plan && (ui.view === 'all' || c.personId === ui.view));
 	const manualOff = (catId: number) => planned(catId).length > 0 && planned(catId).every((c) => c.off);
+	/**
+	 * Not this month's (owner 3.12.2026: «по умолчанию скрывай категории, которые не запланированы на данный месяц… и
+	 * группы, в которых из-за этого не осталось ни одной; кнопка „все категории“ покажет все»): a category paid once in
+	 * several months outside its month, or one switched off for this month — unless a number of this month stands in it.
+	 */
+	let showAll = $state(false);
+	onMount(() => {
+		try {
+			showAll = localStorage.getItem('finances-cats-all') === '1';
+		} catch {
+			/* ignore */
+		}
+	});
+	function toggleAll() {
+		showAll = !showAll;
+		try {
+			localStorage.setItem('finances-cats-all', showAll ? '1' : '0');
+		} catch {
+			/* ignore */
+		}
+	}
+	const mine = (catId: number) => (data?.cells ?? []).filter((c) => c.categoryId === catId && (ui.view === 'all' || c.personId === ui.view));
+	const notNow = (c: Category) => (off(c) && !mine(c.id).some((x) => x.plan || x.fact)) || (manualOff(c.id) && !mine(c.id).some((x) => x.fact));
+	const skip = (c: Category) => !showAll && notNow(c);
+	/** a group all of whose categories are not this month's goes with them */
+	const skipGroup = (rows: { cat: Category }[]) => rows.length > 0 && rows.every((r) => skip(r.cat));
+	const notNowCount = $derived((data?.categories ?? []).filter((c) => !c.isGroup && !c.archived && notNow(c)).length);
 	async function switchOff(catId: number) {
 		const to = !manualOff(catId);
 		for (const c of planned(catId)) {
@@ -120,7 +147,7 @@
 	}
 	const shortMonth = (m: string) => new Intl.DateTimeFormat(i18n.locale, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1)));
 	// the tree is one for both: the row of groups shows each once and leads to the first block on the screen
-	const jumpGroups = $derived((shown[0]?.groups ?? []).filter((g) => g.group).map((g) => ({ id: g.group!.id, name: g.group!.name })));
+	const jumpGroups = $derived((shown[0]?.groups ?? []).filter((g) => g.group && !skipGroup(g.rows)).map((g) => ({ id: g.group!.id, name: g.group!.name })));
 	/**
 	 * Both together (owner 2.12.2026: «если вместе — экран категорий один, а колонки для обоих, и можно разделить
 	 * платёж, введя цифры для каждого; нет смысла дублировать список категорий»): the tree once, each person's plan
@@ -452,7 +479,7 @@
 			<div class="grid head">
 				<span>{t('frame.cat')} <HelpIcon topic="frame.plan" size={15} /></span><span class="r">{t('frame.plan')}</span><span class="r">{t('frame.fact')} <HelpIcon topic="categories.paid" size={15} /></span><span class="r left">{t('frame.left')}</span><span class="r run">{t('frame.running')}</span><span></span>
 			</div>
-			{#each f.groups as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
+			{#each f.groups.filter((g) => !skipGroup(g.rows)) as g (g.group?.id ?? `loose-${g.rows[0]?.cat.id}`)}
 				<div class="group" data-grp={g.group?.id} class:shut={!!g.group && shut(g.group.id)} class:dragging={!!g.group && drag?.id === g.group.id} class:target={!!g.group && drag?.over === g.group.id}>
 					{#if g.group}
 						{@const gr = g.group}
@@ -472,7 +499,7 @@
 							</span>
 						</div>
 					{/if}
-					{#each g.rows.filter((r) => !hidden(r.cat) && (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
+					{#each g.rows.filter((r) => !skip(r.cat) && !hidden(r.cat) && (!g.group || !shut(g.group.id)) && (!onlyUsed || r.plan || r.fact || r.cell)) as r (r.cat.id)}
 						{@const kp = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
 						{@const kf = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
 						<div class="grid row" class:archived={r.cat.archived} class:off={off(r.cat) || manualOff(r.cat.id)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
@@ -580,7 +607,7 @@
 				{#each frames as f (f.personId)}<span class="r fc" style:--c={tint(person(f.personId))}><small>{t('frame.fact')}</small><span class="dot"></span>{person(f.personId)?.name}</span>{/each}
 				<span class="r tn">{t('frame.total')}</span><span class="r tw">{t('frame.left')}</span><span></span>
 			</div>
-			{#each combined as g (g.key)}
+			{#each combined.filter((g) => !skipGroup(g.rows)) as g (g.key)}
 				<div class="group" data-grp={g.group?.id} class:shut={!!g.group && shut(g.group.id)} class:dragging={!!g.group && drag?.id === g.group.id} class:target={!!g.group && drag?.over === g.group.id}>
 					{#if g.group}
 						{@const gr = g.group}
@@ -601,7 +628,7 @@
 							</span>
 						</div>
 					{/if}
-					{#each g.rows.filter((r) => !hidden(r.cat) && (!g.group || !shut(g.group.id)) && (!onlyUsed || r.cells.some((c) => c && (c.plan || c.fact || c.cell)))) as r (r.cat.id)}
+					{#each g.rows.filter((r) => !skip(r.cat) && !hidden(r.cat) && (!g.group || !shut(g.group.id)) && (!onlyUsed || r.cells.some((c) => c && (c.plan || c.fact || c.cell)))) as r (r.cat.id)}
 						{@const plans = r.cells.map((c) => c?.plan ?? 0)}
 						{@const facts = r.cells.map((c) => c?.fact ?? 0)}
 						<div class="bg row" class:archived={r.cat.archived} class:off={off(r.cat) || manualOff(r.cat.id)} data-row={r.cat.id} class:dragging={drag?.id === r.cat.id}>
@@ -660,6 +687,7 @@
 	{#if data.categories.length}
 		<div class="toolsrow">
 			<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
+			{#if notNowCount || showAll}<button class="allbtn" class:on={showAll} aria-pressed={showAll} onclick={toggleAll}>{t('cat.all')}{#if notNowCount && !showAll}&nbsp;· {notNowCount}{/if}</button>{/if}
 			<span class="modes">
 				<button class:on={mode === 'pick'} aria-pressed={mode === 'pick'} onclick={() => setMode('pick')}>{t('cat.pick')}</button>
 				<button class:on={mode === 'sort'} aria-pressed={mode === 'sort'} onclick={() => setMode('sort')}>{t('cat.sort')}</button>
@@ -1000,6 +1028,7 @@
 		gap: 6px;
 		margin-inline-start: auto;
 	}
+	.allbtn,
 	.modes button,
 	.pickbar button {
 		display: inline-flex;
@@ -1013,6 +1042,7 @@
 		font-size: 13px;
 		cursor: pointer;
 	}
+	.allbtn.on,
 	.modes button.on {
 		border-color: var(--text);
 		background: var(--text);
