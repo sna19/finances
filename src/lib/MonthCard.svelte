@@ -10,9 +10,11 @@
 
 	/**
 	 * Where the month stands and what comes next (owner 2.12.2026: планирование — в процессе — итоги). Planned: the
-	 * plan's sum and «утвердить». Running: the plan is shut (opened on purpose, and what was approved is remembered),
-	 * the month counts what happens — how much is spent, what is not paid yet, what went over — and can be closed.
-	 * Closed: its results and the owner's conclusions; nothing is changed until it is opened.
+	 * plan's sum and «утвердить». Running: the plan is shut (opened on purpose, and what was approved is remembered).
+	 * The running month is calm: nearly everything is paid by cards and comes with their statements after the month
+	 * ends («в процессе месяца я практически не обновляю, сколько потрачено… большое обновление — после окончания»),
+	 * so it does not count «spent» or «not paid» while it runs — only the cash written to the journal; the reckoning
+	 * waits in «итоги и закрытие». Closed: its results and the owner's conclusions; nothing is changed until opened.
 	 */
 	interface Props {
 		state: MonthState;
@@ -24,11 +26,15 @@
 		unsorted: number | null;
 		/** what is left to pass between the two for the shared expenses; null — nothing is shared, or one person is shown */
 		settleRest: number | null;
+		/** the records written to the journal this month */
+		journal: { n: number; sum: number };
+		/** the month's last day has passed: the statements are due, the month waits to be summed up */
+		ended: boolean;
 		onAct: (action: string, extra?: Record<string, unknown>) => Promise<boolean>;
 		onPlanOpen: (open: boolean) => void;
 		onFilter: (f: 'unpaid' | 'over') => void;
 	}
-	let { state: st, review, planOpen, prev, unsorted, settleRest, onAct, onPlanOpen, onFilter }: Props = $props();
+	let { state: st, review, planOpen, prev, unsorted, settleRest, journal, ended, onAct, onPlanOpen, onFilter }: Props = $props();
 
 	const phase = $derived(phaseOf(st));
 	let closing = $state(false);
@@ -40,7 +46,6 @@
 	const sum = (rows: ReviewRow[], f: (r: ReviewRow) => number) => rows.reduce((n, r) => n + f(r), 0);
 	const overSum = $derived(sum(review.over, (r) => r.fact - r.plan));
 	const unpaidSum = $derived(sum(review.unpaid, (r) => r.unpaid));
-	const spent = $derived(review.plan > 0 ? Math.min(100, Math.round((review.fact / review.plan) * 100)) : 0);
 	const steps = ['plan', 'run', 'closed'] as const;
 	async function close() {
 		if (await onAct('close', { note })) closing = false;
@@ -112,17 +117,18 @@
 		<p class="line">
 			{t('month.approved')} {day(st.approvedAt)}{#if review.plan0 !== review.plan}: <Money value={review.plan0} cents="none" /> <span class="arrow">→</span> <b><Money value={review.plan} cents="none" /></b>{/if}
 		</p>
-		<div class="meter" role="img" aria-label="{t('month.spent')} {spent}%"><i class:full={review.fact > review.plan} style:width="{spent}%"></i></div>
-		<p class="line small">{t('month.spent')} <b><Money value={review.fact} cents="none" /></b> {t('month.of')} <Money value={review.plan} cents="none" /> · {spent}%</p>
-		<div class="chips">
-			{#if review.unpaid.length}<button onclick={() => onFilter('unpaid')}>{t('filter.unpaid')}: {review.unpaid.length} · <Money value={unpaidSum} cents="none" /></button>{/if}
-			{#if review.over.length}<button class="warn" onclick={() => onFilter('over')}>{t('filter.over')}: {review.over.length} · <Money value={overSum} sign cents="none" /></button>{/if}
-		</div>
+		<p class="hint">{ended ? t('month.run.ended') : t('month.run.hint')}</p>
+		{#if journal.n || review.over.length}
+			<div class="chips">
+				{#if journal.n}<a href="#journal">{t('journal.title')}: {journal.n} · <Money value={journal.sum} cents="none" /></a>{/if}
+				{#if review.over.length}<button class="warn" onclick={() => onFilter('over')}>{t('filter.over')}: {review.over.length} · <Money value={overSum} sign cents="none" /></button>{/if}
+			</div>
+		{/if}
 		{@render changed()}
 		{#if planOpen}<p class="open"><LockOpen size={15} /> {t('month.planOpen.hint')}</p>{/if}
 		<div class="acts">
 			<button class:on={planOpen} aria-pressed={planOpen} onclick={() => onPlanOpen(!planOpen)}>{#if planOpen}<Lock size={15} /> {t('month.planShut')}{:else}<LockOpen size={15} /> {t('month.planOpen')}{/if}</button>
-			<button class:on={closing} aria-expanded={closing} onclick={() => (closing = !closing)}>{t('month.toClose')}</button>
+			<button class:on={closing} class:due={ended && !closing} aria-expanded={closing} onclick={() => (closing = !closing)}>{t('month.toClose')}</button>
 			<button class="quiet" onclick={() => confirm(t('month.unapprove.ask')) && onAct('unapprove')}>{t('month.unapprove')}</button>
 		</div>
 		{#if closing}
@@ -226,7 +232,6 @@
 		gap: 4px 6px;
 		margin: 10px 0 0;
 	}
-	.small,
 	.hint {
 		font-size: 13px;
 		color: var(--muted);
@@ -253,25 +258,6 @@
 		font-size: 12px;
 		color: var(--muted);
 	}
-	.meter {
-		height: 8px;
-		margin-top: 10px;
-		border-radius: 4px;
-		background: var(--surface-2);
-		overflow: hidden;
-	}
-	.meter i {
-		display: block;
-		height: 100%;
-		border-radius: 4px;
-		background: var(--accent);
-	}
-	.meter i.full {
-		background: var(--down);
-	}
-	.meter + .line {
-		margin-top: 4px;
-	}
 	.chips,
 	.acts {
 		display: flex;
@@ -279,6 +265,7 @@
 		gap: 6px;
 		margin-top: 10px;
 	}
+	.chips a,
 	.chips button,
 	.acts button {
 		display: inline-flex;
@@ -292,8 +279,17 @@
 		font-size: 13px;
 		cursor: pointer;
 	}
+	.chips a {
+		color: inherit;
+		text-decoration: none;
+	}
 	.chips .warn {
 		border-color: var(--down);
+	}
+	.acts .due {
+		border-color: var(--accent);
+		box-shadow: inset 0 0 0 1px var(--accent);
+		font-weight: 700;
 	}
 	.acts .primary {
 		min-height: 40px;

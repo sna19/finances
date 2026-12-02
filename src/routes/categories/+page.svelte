@@ -467,6 +467,11 @@
 		const bs = shownPeople.map((p) => balanceOf(full(p.id)));
 		return bs.some((b) => b.charged) ? bs.reduce((n, b) => n + b.unsorted, 0) : null;
 	});
+	/** the month's last day has passed: its statements are due */
+	const monthEnded = $derived.by(() => {
+		const d = new Date();
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` > periodOf(ui.month, ui.period).to;
+	});
 	function showState(f: 'unpaid' | 'over') {
 		stateF = f;
 		document.querySelector('.filters')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -922,7 +927,7 @@
 {#if data}
 	<ViewSwitch people={data.people} />
 	{#if data.categories.length}
-		<MonthCard state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
+		<MonthCard state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
 	{/if}
 	{#if data.categories.length}
 		<div class="toolsrow">

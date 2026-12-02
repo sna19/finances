@@ -18,3 +18,5 @@ vite.config.ts.timestamp-*
 # never pushed: see seed/README.md
 seed/*.xlsx
 seed/seed.json
+# the owner's statements to learn their format from: never in git
+samples/
