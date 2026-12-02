@@ -1,0 +1,1 @@
+ALTER TABLE `categories` ADD `for_person_id` integer;

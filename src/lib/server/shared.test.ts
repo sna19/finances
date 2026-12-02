@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { settle, sharedPaid, type Side } from '../shared.js';
+import { familyByGroup, purposeOf, purposeSums, settle, sharedPaid, type Side } from '../shared.js';
 import { openDb } from './db.js';
 import { InputError, listPeople } from './budget.js';
-import { getFrame, getSplit, listCategories, saveCategory, setCell, setSplit } from './frame.js';
+import { getFrame, getSplit, listCategories, markShared, saveCategory, setCell, setSplit } from './frame.js';
 
 const side = (personId: number, paid: number, income = 0, passed = 0): Side => ({ personId, paid, income, passed });
 
@@ -49,5 +49,56 @@ describe('shared categories', () => {
 		expect(getFrame(db, M).split).toEqual({ mode: 'custom', pct: 62.6 });
 		expect(() => setSplit(db, { mode: 'custom', pct: 140 })).toThrow(InputError);
 		expect(() => setSplit(db, { mode: 'thirds' })).toThrow(InputError);
+	});
+	it('whom a category is for — the family, one of the two, or whoever pays — and what each pays by it', () => {
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		const car = saveCategory(db, { isGroup: true, name: 'Машина' });
+		const fuel = saveCategory(db, { parentId: car, name: 'Топливо' });
+		const subs = saveCategory(db, { isGroup: true, name: 'Подписки' });
+		const music = saveCategory(db, { parentId: subs, name: 'Музыка' });
+		const gym = saveCategory(db, { parentId: subs, name: 'Спортзал' });
+		const hers = saveCategory(db, { parentId: subs, name: 'Её журнал' });
+		saveCategory(db, { id: car, forWhom: 'family' });
+		saveCategory(db, { id: music, forWhom: 'family' });
+		saveCategory(db, { id: hers, forWhom: b.id });
+		const cats = listCategories(db);
+		const of = (id: number) => purposeOf(cats.find((c) => c.id === id)!, cats);
+		expect([fuel, music, gym, hers].map(of)).toEqual(['family', 'family', null, b.id]);
+		const M = '2026-10';
+		// he pays the car, the music, his gym and her journal; she pays a part of the music
+		for (const [cat, sum] of [[fuel, '900'], [music, '30'], [gym, '200'], [hers, '50']] as const) setCell(db, { personId: a.id, month: M, categoryId: cat, planExpr: sum });
+		setCell(db, { personId: b.id, month: M, categoryId: music, planExpr: '20' });
+		const cells = getFrame(db, M).cells;
+		expect(purposeSums(a.id, cats, cells, 'plan')).toEqual({ family: 93000, own: 20000, other: 5000, total: 118000 });
+		expect(purposeSums(b.id, cats, cells, 'plan')).toEqual({ family: 2000, own: 0, other: 0, total: 2000 });
+		expect(purposeSums(a.id, cats, cells, 'fact').total).toBe(0);
+		expect(familyByGroup([a.id, b.id], cats, cells, 'plan')).toEqual([
+			{ id: car, name: 'Машина', sums: [90000, 0], total: 90000 },
+			{ id: subs, name: 'Подписки', sums: [3000, 2000], total: 5000 }
+		]);
+		// several marked at once; the family's mark takes «for a person» off
+		markShared(db, [gym, hers], true);
+		expect(listCategories(db).filter((c) => [gym, hers].includes(c.id)).map((c) => [c.shared, c.forPersonId])).toEqual([[true, null], [true, null]]);
+		markShared(db, [gym], false);
+		expect(listCategories(db).find((c) => c.id === gym)!.shared).toBe(false);
+		saveCategory(db, { id: hers, forWhom: 'payer' });
+		expect(listCategories(db).find((c) => c.id === hers)).toMatchObject({ shared: false, forPersonId: null });
+		// a group is the family's as a whole; one of its categories may still be said to be whoever's pays it
+		const now = () => listCategories(db);
+		const whom = (id: number) => purposeOf(now().find((c) => c.id === id)!, now());
+		const wash = saveCategory(db, { parentId: car, name: 'Мойка' });
+		expect(whom(wash)).toBe('family');
+		saveCategory(db, { id: wash, forWhom: 'payer' });
+		expect(whom(wash)).toBe(null);
+		saveCategory(db, { id: wash, forWhom: 'family' });
+		// the mark taken off several at once: off a category of the family's group it does not come back from the group
+		markShared(db, [wash, fuel], false);
+		expect([wash, fuel].map(whom)).toEqual([null, null]);
+		expect(whom(car)).toBe('family');
+		// …and off a group picked with its categories — off all of them
+		markShared(db, [car, fuel], true);
+		markShared(db, [car, fuel, wash], false);
+		expect([car, fuel].map(whom)).toEqual([null, null]);
 	});
 });

@@ -6,6 +6,8 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Archive from '@lucide/svelte/icons/archive';
 	import Users from '@lucide/svelte/icons/users';
+	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import User from '@lucide/svelte/icons/user';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -15,8 +17,8 @@
 	import { foldStore } from '#lib/groups.js';
 	import Money from '#lib/Money.svelte';
 	import Comment from '#lib/Comment.svelte';
-	import { cellKey, comments, loadComments, saveComment } from '#lib/comments.svelte.js';
-	import { isShared, settle, sharedPaid, type Split } from '#lib/shared.js';
+	import { catKey, cellKey, comments, loadComments, saveComment } from '#lib/comments.svelte.js';
+	import { familyByGroup, purposeOf, purposeSums, settle, sharedPaid, type Purpose, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
@@ -91,7 +93,36 @@
 	}
 
 	const frames = $derived(data ? data.people.map((p) => personFrame(p.id, data!.categories, data!.cells)) : []);
-	const shown = $derived(ui.view === 'all' ? frames : frames.filter((f) => f.personId === ui.view));
+	/**
+	 * Filters right above the table (owner 3.12.2026: «показывай только семейные — и тогда я увижу только семейные
+	 * расходы и контрольные суммы, исходящие из отфильтрованных»): whom a category is for, its state in the month,
+	 * a tag. The table is built from the categories that pass, so the sums of its groups and its total are theirs;
+	 * the cards above the table go on speaking of the whole month.
+	 */
+	let whomF = $state<'all' | 'family' | 'personal' | number>('all');
+	let stateF = $state<'unpaid' | 'over' | null>(null);
+	const filtering = $derived.by(() => whomF !== 'all' || stateF !== null || onlyTag !== null);
+	const passes = (c: Category) => {
+		if (c.isGroup) return true;
+		const p = purpose(c);
+		if (whomF === 'family' ? p !== 'family' : whomF === 'personal' ? p === 'family' : whomF !== 'all' && p !== whomF) return false;
+		if (hidden(c)) return false;
+		const cs = mine(c.id);
+		// not paid yet: planned for the month, neither ticked nor entered; over the plan — the plan not planned included
+		if (stateF === 'unpaid') return cs.some((x) => x.plan && !x.off && !x.paid && !x.fact);
+		if (stateF === 'over') return cs.reduce((n, x) => n + (x.fact ?? 0) - (x.off ? 0 : (x.plan ?? 0)), 0) > 0;
+		return true;
+	};
+	const tframes = $derived.by(() => (data && filtering ? data.people.map((p) => personFrame(p.id, data!.categories.filter(passes), data!.cells)) : frames));
+	/** a person's own frame of the whole month, whatever the table is filtered by */
+	const full = (id: number) => frames.find((f) => f.personId === id)!;
+	const forPeople = $derived.by(() => (data?.people ?? []).filter((p) => (data?.categories ?? []).some((c) => !c.isGroup && !c.archived && purpose(c) === p.id)));
+	function clearFilters() {
+		whomF = 'all';
+		stateF = null;
+		onlyTag = null;
+	}
+	const shown = $derived(ui.view === 'all' ? tframes : tframes.filter((f) => f.personId === ui.view));
 	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, received: 0, charged: 0, settled: 0, future: 0 };
 	const balanceOf = (f: PersonFrame) => frameBalance(f, moneyOf(f.personId).income, moneyOf(f.personId).charged);
 	const family = $derived(
@@ -133,7 +164,7 @@
 	const notNow = (c: Category) => (off(c) && !mine(c.id).some((x) => x.plan || x.fact)) || (manualOff(c.id) && !mine(c.id).some((x) => x.fact));
 	const skip = (c: Category) => !showAll && notNow(c);
 	/** a group all of whose categories are not this month's goes with them */
-	const skipGroup = (rows: { cat: Category }[]) => rows.length > 0 && rows.every((r) => skip(r.cat));
+	const skipGroup = (rows: { cat: Category }[]) => (filtering ? !rows.some((r) => !skip(r.cat)) : rows.length > 0 && rows.every((r) => skip(r.cat)));
 	const notNowCount = $derived((data?.categories ?? []).filter((c) => !c.isGroup && !c.archived && notNow(c)).length);
 	async function switchOff(catId: number) {
 		const to = !manualOff(catId);
@@ -158,20 +189,20 @@
 	const combined = $derived.by(() => {
 		const out: { key: string; group: Category | null; plan: number[]; fact: number[]; rows: { cat: Category; cells: (PersonFrame['groups'][number]['rows'][number] | undefined)[] }[] }[] = [];
 		const index = new Map<string, number>();
-		frames.forEach((f, i) =>
+		tframes.forEach((f, i) =>
 			f.groups.forEach((g) => {
 				const key = g.group ? `g${g.group.id}` : 'loose';
 				let k = index.get(key);
 				if (k === undefined) {
 					k = out.length;
 					index.set(key, k);
-					out.push({ key, group: g.group, plan: frames.map(() => 0), fact: frames.map(() => 0), rows: [] });
+					out.push({ key, group: g.group, plan: tframes.map(() => 0), fact: tframes.map(() => 0), rows: [] });
 				}
 				out[k].plan[i] += g.plan;
 				out[k].fact[i] += g.fact;
 				for (const r of g.rows) {
 					let row = out[k].rows.find((x) => x.cat.id === r.cat.id);
-					if (!row) out[k].rows.push((row = { cat: r.cat, cells: frames.map(() => undefined) }));
+					if (!row) out[k].rows.push((row = { cat: r.cat, cells: tframes.map(() => undefined) }));
 					row.cells[i] = r;
 				}
 			})
@@ -367,9 +398,28 @@
 	const hasPlan = (f: PersonFrame) => f.groups.some((g) => g.rows.some((r) => r.cell?.plan != null));
 
 	// ── stage 5: the family's shared expenses and the month's settlement between the two ──
-	const shared = (c: Category) => isShared(c, data?.categories ?? []);
-	/** shared only because its group is: the mark is the group's to change */
-	const byGroup = (c: Category) => !c.isGroup && !c.shared && shared(c);
+	// ── whom it is for: the family, one of the two, or whoever pays (owner 3.12.2026) ──────────────────────────
+	const purpose = (c: Category) => purposeOf(c, data?.categories ?? []);
+	/** what a category takes from its group while it has no answer of its own */
+	const groupPurpose = (c: Category): Purpose => {
+		const g = !c.isGroup && c.parentId !== null ? catOf(c.parentId) : undefined;
+		return g ? purpose(g) : null;
+	};
+	const purposeName = (p: Purpose) => (p === 'family' ? t('whom.family') : p === null ? t('whom.payer') : (person(p)?.name ?? ''));
+	/** «кто за что платит» counts the plan until the owner asks for the fact: the month is planned first */
+	let whomVal = $state<'plan' | 'fact'>('plan');
+	let famOpen = $state(false);
+	const whom = $derived(shownPeople.map((p) => ({ p, s: purposeSums(p.id, data?.categories ?? [], data?.cells ?? [], whomVal) })));
+	const whomAll = $derived(whom.reduce((n, w) => ({ family: n.family + w.s.family, own: n.own + w.s.own, other: n.other + w.s.other, total: n.total + w.s.total }), { family: 0, own: 0, other: 0, total: 0 }));
+	const famGroups = $derived(familyByGroup(shownPeople.map((p) => p.id), data?.categories ?? [], data?.cells ?? [], whomVal));
+	const anyPurpose = $derived((data?.categories ?? []).some((c) => !c.archived && (c.shared || c.forPersonId)));
+	const pct = (part: number, of: number) => (of ? Math.round((part / of) * 100) : 0);
+	async function markPicked(on: boolean) {
+		if (picked.length) await act({ action: 'mark', ids: picked, shared: on });
+	}
+	/** a plan already stands in two equal parts (an odd agora apart) */
+	const halved = (plans: number[]) => plans.length === 2 && Math.abs(plans[0] - plans[1]) <= 1;
+	const hasPlanParts = (catId: number) => (data?.tagCells ?? []).some((c) => c.categoryId === catId && c.plan);
 	const anyShared = $derived((data?.categories ?? []).some((c) => c.shared && !c.archived));
 	const settlement = $derived.by(() => {
 		if (!data || data.people.length !== 2) return null;
@@ -430,6 +480,8 @@
 		}
 	}
 	async function addCategory(personId: number, parentId: number | null, isGroup = false) {
+		// a new row has no answers yet: under a filter it would be made and not seen
+		clearFilters();
 		const before = new Set(data?.categories.map((c) => c.id));
 		if (!(await act({ action: 'category', parentId, isGroup, name: t(isGroup ? 'cat.newGroup' : 'cat.new') }))) return;
 		const made = data?.categories.find((c) => !before.has(c.id));
@@ -477,7 +529,7 @@
 		<header>
 			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="frame.income" /></h2>
 		</header>
-		{@render money(balanceOf(f), true, moneyOf(f.personId).future)}
+		{@render money(balanceOf(full(f.personId)), true, moneyOf(f.personId).future)}
 
 		{#if !mine.length}
 			<p class="note">{t('frame.empty')}</p>
@@ -487,7 +539,7 @@
 				<button onclick={() => addCategory(f.personId, null)}><Plus size={16} /> {t('cat.add')}</button>
 			</div>
 		{:else}
-			{#if !hasPlan(f) && (data?.source || data?.sourceNext)}
+			{#if !hasPlan(full(f.personId)) && (data?.source || data?.sourceNext)}
 				<p class="note banner">{t('frame.noplan')} {#each [data.source, data.sourceNext].filter((m): m is string => !!m) as m (m)}<button onclick={() => act({ action: 'copyPlan', personId: f.personId, from: m })}>{t('frame.copy')} {monthName(m)}</button>{' '}{/each}</p>
 			{/if}
 			<div class="grid head">
@@ -501,8 +553,8 @@
 							<span class="ncell">
 								{@render lead(gr)}
 								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
-								<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
-								{#if gr.shared}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
+								{@render whomMark(gr)}
 							</span>
 							<span class="r num">{fmt(g.plan, i18n.locale)}</span>
 							<span class="r num">{fmt(g.fact, i18n.locale)}</span>
@@ -520,8 +572,8 @@
 							<span class="ncell">
 								{@render lead(r.cat)}
 								{@render disc(r.cat)}
-								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
-								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+								<Comment text={comments.map[catKey(r.cat.id)]} onSave={(x) => saveComment(catKey(r.cat.id), x)}><input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} /></Comment>
+								{@render whomMark(r.cat)}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
 								{@render marks(r.cat, f.personId)}
 							</span>
@@ -536,7 +588,7 @@
 				</div>
 			{/each}
 			<div class="grid total">
-				<span>{t('frame.total')}</span>
+				<span>{filtering ? t('filter.total') : t('frame.total')}</span>
 				<span class="r num">{fmt(f.plan, i18n.locale)}</span>
 				<span class="r num">{fmt(f.fact, i18n.locale)}</span>
 				<span class="r num left {sign(f.plan - f.fact)}">{fmt(f.plan - f.fact, i18n.locale, { sign: true })}</span>
@@ -549,6 +601,104 @@
 			</div>
 		{/if}
 	</section>
+{/snippet}
+
+{#snippet whomMark(c: Category)}
+	{@const p = purpose(c)}
+	{#if p === 'family'}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>
+	{:else if p !== null}<span class="sh who" style:--c={tint(person(p))} title="{t('whom.label')}: {person(p)?.name}"><User size={13} /></span>{/if}
+{/snippet}
+
+<!-- who pays for what: for the family, for oneself, for the other — and the family's part group by group -->
+{#snippet whomCard()}
+	{@const other = whomAll.other !== 0}
+	<section class="card whom">
+		<header class="wh">
+			<h2><Users size={18} /> {t('whom.title')} <HelpIcon topic="categories.forwhom" /></h2>
+			<div class="seg small" role="radiogroup" aria-label={t('whom.title')}>
+				<button role="radio" aria-checked={whomVal === 'plan'} class:on={whomVal === 'plan'} onclick={() => (whomVal = 'plan')}>{t('frame.plan')}</button>
+				<button role="radio" aria-checked={whomVal === 'fact'} class:on={whomVal === 'fact'} onclick={() => (whomVal = 'fact')}>{t('frame.fact')}</button>
+			</div>
+		</header>
+		{#if !anyPurpose}
+			<p class="note">{t('whom.hint')}</p>
+		{:else}
+			<table class="wt">
+				<thead>
+					<tr><th></th><th>{t('whom.col.family')}</th><th>{t('whom.col.own')}</th>{#if other}<th>{t('whom.col.other')}</th>{/if}<th>{t('frame.total')}</th></tr>
+				</thead>
+				<tbody>
+					{#each whom as w (w.p.id)}
+						<tr style:--c={tint(w.p)}>
+							<th><span class="dot"></span>{w.p.name}</th>
+							<td class="fam"><Money value={w.s.family} cents="none" /></td>
+							<td><Money value={w.s.own} cents="none" /></td>
+							{#if other}<td><Money value={w.s.other} cents="none" /></td>{/if}
+							<td><Money value={w.s.total} cents="none" /></td>
+						</tr>
+					{/each}
+				</tbody>
+				{#if whom.length > 1}
+					<tfoot>
+						<tr>
+							<th>{t('view.all')}</th>
+							<td class="fam"><Money value={whomAll.family} cents="none" /></td>
+							<td><Money value={whomAll.own} cents="none" /></td>
+							{#if other}<td><Money value={whomAll.other} cents="none" /></td>{/if}
+							<td><Money value={whomAll.total} cents="none" /></td>
+						</tr>
+					</tfoot>
+				{/if}
+			</table>
+			{#if whom.length > 1 && whomAll.family > 0}
+				<div class="share">
+					<span class="muted">{t('whom.share')}</span>
+					<span class="sharebar" aria-hidden="true">{#each whom as w (w.p.id)}{#if w.s.family > 0}<i style:--c={tint(w.p)} style:flex-grow={w.s.family}></i>{/if}{/each}</span>
+					<span class="sharelabels">{#each whom as w (w.p.id)}<span style:--c={tint(w.p)}><span class="dot"></span>{w.p.name} <b class="num">{pct(w.s.family, whomAll.family)}%</b></span>{/each}</span>
+				</div>
+			{/if}
+			{#if famGroups.length}
+				<button class="wtoggle" aria-expanded={famOpen} onclick={() => (famOpen = !famOpen)}><ChevronDown size={16} /> {t('whom.byGroup')}</button>
+				{#if famOpen}
+					<table class="wt wg">
+						{#if whom.length > 1}
+							<thead>
+								<tr><th></th>{#each whom as w (w.p.id)}<th style:--c={tint(w.p)}><span class="dot"></span>{w.p.name}</th>{/each}<th>{t('frame.total')}</th></tr>
+							</thead>
+						{/if}
+						<tbody>
+							{#each famGroups as g (g.id)}
+								<tr>
+									<th>{#if g.id}<button class="lnk" onclick={() => jump(g.id)}>{g.name}</button>{:else}{t('cat.nogroup')}{/if}</th>
+									{#if whom.length > 1}{#each g.sums as x, i (i)}<td><Money value={x || null} cents="none" /></td>{/each}{/if}
+									<td class="fam"><Money value={g.total} cents="none" /></td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{/if}
+			{/if}
+		{/if}
+	</section>
+{/snippet}
+
+<!-- what the table shows: whom it is for, its state in the month, a tag — the table's sums follow -->
+{#snippet filters()}
+	<div class="strip filters" role="group" aria-label={t('filter.label')}>
+		<span class="muted"><ListFilter size={15} /> <HelpIcon topic="categories.filter" size={15} /></span>
+		<button class:on={whomF === 'all'} aria-pressed={whomF === 'all'} onclick={() => (whomF = 'all')}>{t('filter.all')}</button>
+		<button class:on={whomF === 'family'} aria-pressed={whomF === 'family'} onclick={() => (whomF = 'family')}><Users size={13} /> {t('filter.family')}</button>
+		<button class:on={whomF === 'personal'} aria-pressed={whomF === 'personal'} onclick={() => (whomF = 'personal')}>{t('filter.personal')}</button>
+		{#each forPeople as p (p.id)}
+			<button class:on={whomF === p.id} aria-pressed={whomF === p.id} style:--c={tint(p)} onclick={() => (whomF = p.id)}><span class="dot"></span>{t('filter.for')} {p.name}</button>
+		{/each}
+		<span class="fsep" aria-hidden="true"></span>
+		<button class:on={stateF === 'unpaid'} aria-pressed={stateF === 'unpaid'} onclick={() => (stateF = stateF === 'unpaid' ? null : 'unpaid')}>{t('filter.unpaid')}</button>
+		<button class:on={stateF === 'over'} aria-pressed={stateF === 'over'} onclick={() => (stateF = stateF === 'over' ? null : 'over')}>{t('filter.over')}</button>
+		{#if onlyTag !== null}<button class="on" aria-pressed="true" onclick={() => (onlyTag = null)}>#{tagName(onlyTag)} <X size={13} /></button>{/if}
+		{#if filtering}<button class="reset" onclick={clearFilters}>{t('filter.reset')}</button>{/if}
+	</div>
+	{#if filtering && !(tframes[0]?.groups ?? []).some((g) => g.rows.some((r) => !skip(r.cat)))}<p class="note nomatch">{t('filter.none')}</p>{/if}
 {/snippet}
 
 {#snippet lead(c: Category)}
@@ -637,8 +787,8 @@
 							<span class="ncell">
 								{@render lead(gr)}
 								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
-								<input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} />
-								{#if gr.shared}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
+								{@render whomMark(gr)}
 							</span>
 							{#each g.plan as x, i (i)}<span class="r num pc">{x ? fmt(x, i18n.locale) : ''}</span>{/each}
 							{#each g.fact as x, i (i)}<span class="r num fc">{x ? fmt(x, i18n.locale) : ''}</span>{/each}
@@ -657,8 +807,8 @@
 							<span class="ncell">
 								{@render lead(r.cat)}
 								{@render disc(r.cat)}
-								<input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} />
-								{#if shared(r.cat)}<span class="sh" title={t('cat.shared')}><Users size={13} /></span>{/if}
+								<Comment text={comments.map[catKey(r.cat.id)]} onSave={(x) => saveComment(catKey(r.cat.id), x)}><input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} /></Comment>
+								{@render whomMark(r.cat)}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
 								{@render marks(r.cat, undefined)}
 							</span>
@@ -672,18 +822,21 @@
 							{/each}
 							<span class="r num tn">{sum(val === 'plan' ? plans : facts) ? fmt(sum(val === 'plan' ? plans : facts), i18n.locale) : ''}</span>
 							<span class="r num tw {sign(sum(plans) - sum(facts))}">{sum(plans) || sum(facts) ? fmt(sum(plans) - sum(facts), i18n.locale, { sign: true }) : ''}</span>
-							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
+							<span class="rtools">
+								{#if frames.length === 2 && sum(plans) > 0 && !hasPlanParts(r.cat.id)}<button class="icon half" class:even={halved(plans)} disabled={halved(plans)} aria-label="{t('cat.half')}: {r.cat.name}" title={halved(plans) ? t('cat.half.done') : t('cat.half')} onclick={() => act({ action: 'half', categoryId: r.cat.id })}>½</button>{/if}
+								<button class="icon more" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
+							</span>
 						</div>
 						{#if openParts.includes(r.cat.id)}{@render parts(r.cat, frames.map((f) => f.personId), 'bg')}{/if}
 					{/each}
 				</div>
 			{/each}
 			<div class="bg total">
-				<span>{t('frame.total')}</span>
-				{#each frames as f (f.personId)}<span class="r num pc">{fmt(f.plan, i18n.locale)}</span>{/each}
-				{#each frames as f (f.personId)}<span class="r num fc">{fmt(f.fact, i18n.locale)}</span>{/each}
-				<span class="r num tn">{fmt(sum(frames.map((f) => (val === 'plan' ? f.plan : f.fact))), i18n.locale)}</span>
-				<span class="r num tw {sign(sum(frames.map((f) => f.plan - f.fact)))}">{fmt(sum(frames.map((f) => f.plan - f.fact)), i18n.locale, { sign: true })}</span>
+				<span>{filtering ? t('filter.total') : t('frame.total')}</span>
+				{#each tframes as f (f.personId)}<span class="r num pc">{fmt(f.plan, i18n.locale)}</span>{/each}
+				{#each tframes as f (f.personId)}<span class="r num fc">{fmt(f.fact, i18n.locale)}</span>{/each}
+				<span class="r num tn">{fmt(sum(tframes.map((f) => (val === 'plan' ? f.plan : f.fact))), i18n.locale)}</span>
+				<span class="r num tw {sign(sum(tframes.map((f) => f.plan - f.fact)))}">{fmt(sum(tframes.map((f) => f.plan - f.fact)), i18n.locale, { sign: true })}</span>
 				<span></span>
 			</div>
 			<div class="adds">
@@ -722,6 +875,8 @@
 		{#if mode === 'pick'}
 			<div class="pickbar">
 				<span>{t('cat.picked')}: <b>{picked.length}</b></span>
+				<button disabled={!picked.length} onclick={() => markPicked(true)}><Users size={15} /> {t('whom.mark')}</button>
+				<button disabled={!picked.length} onclick={() => markPicked(false)}>{t('whom.unmark')}</button>
 				<button class="del" disabled={!picked.length} onclick={removePicked}><Trash2 size={15} /> {t('cat.remove')}</button>
 				<button onclick={() => setMode('pick')}>{t('cancel')}</button>
 			</div>
@@ -779,14 +934,12 @@
 			{@render money(family, false, (data?.money ?? []).reduce((s, m) => s + m.future, 0))}
 		</section>
 	{/if}
-	{#if ui.view === 'all' && settlement && data.categories.length}
+	{#if data.categories.length}{@render whomCard()}{/if}
+	{#if ui.view === 'all' && settlement && anyShared}
 		{@const st = settlement}
 		{@const [a, b] = data.people}
 		<section class="card">
 			<h2><Users size={18} /> {t('shared.title')} <HelpIcon topic="shared.settle" /></h2>
-			{#if !anyShared}
-				<p class="note">{t('shared.hint')}</p>
-			{:else}
 				<dl class="sum">
 					<div><dt>{t('shared.total')}</dt><dd class="num">{fmt(st.total, i18n.locale)}</dd></div>
 					{#each [a, b] as p, i (p.id)}
@@ -817,9 +970,9 @@
 						<p class="note">{t('shared.back')} <span class="num">{fmt(-st.rest, i18n.locale)}</span></p>
 					{/if}
 				{/if}
-			{/if}
 		</section>
 	{/if}
+	{#if data.categories.length}{@render filters()}{/if}
 	{#if ui.view === 'all' && frames.length > 1}
 		{@render both()}
 	{:else}
@@ -857,7 +1010,21 @@
 				{#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
 			</select>
 		{/if}
-		<label class="check"><input type="checkbox" checked={shared(c)} disabled={byGroup(c)} onchange={(e) => change({ shared: e.currentTarget.checked })} /> {byGroup(c) ? t('cat.shared.byGroup') : t('cat.shared')}</label>
+		<span class="lbl">{t('whom.label')} <HelpIcon topic="categories.forwhom" size={15} /></span>
+		<div class="seg whomseg" role="radiogroup" aria-label={t('whom.label')}>
+			<button role="radio" aria-checked={purpose(c) === 'family'} class:on={purpose(c) === 'family'} onclick={() => change({ forWhom: 'family' })}><Users size={14} /> {t('whom.family')}</button>
+			{#each data?.people ?? [] as p (p.id)}
+				<button role="radio" aria-checked={purpose(c) === p.id} class:on={purpose(c) === p.id} style:--c={tint(p)} onclick={() => change({ forWhom: p.id })}><span class="dot"></span>{p.name}</button>
+			{/each}
+			<button role="radio" aria-checked={purpose(c) === null} class:on={purpose(c) === null} onclick={() => change({ forWhom: 'payer' })}>{t('whom.payer')}</button>
+		</div>
+		{#if c.isGroup}
+			<p class="note">{t('whom.groupHint')}</p>
+		{:else if !c.shared && c.forPersonId == null && groupPurpose(c) !== null}
+			<p class="note">{t('whom.fromGroup')}: {purposeName(groupPurpose(c))}</p>
+		{/if}
+		<label class="lbl" for="ccomment">{t('comment.title')}</label>
+		<textarea id="ccomment" rows="2" maxlength="2000" placeholder={t('cat.comment.ph')} value={comments.map[catKey(c.id)] ?? ''} onchange={(e) => saveComment(catKey(c.id), e.currentTarget.value)}></textarea>
 		{#if !c.isGroup}
 			<button class="pill" onclick={() => (openParts.includes(c.id) || toggleParts(c.id), (more = null))}>{t('cat.tagsplit')}</button>
 			<label class="lbl" for="ctags">{t('plan.tagsLabel')}</label>
@@ -1022,6 +1189,24 @@
 		font-size: 13px;
 		cursor: pointer;
 	}
+	.filters {
+		margin: 4px 0 8px;
+	}
+	.fsep {
+		width: 1px;
+		height: 20px;
+		margin-inline: 2px;
+		background: var(--line);
+	}
+	.strip button.reset {
+		border-color: transparent;
+		background: none;
+		color: var(--muted);
+		text-decoration: underline;
+	}
+	.nomatch {
+		margin: 0 0 10px;
+	}
 	.strip button.on {
 		border-color: var(--text);
 		background: var(--text);
@@ -1110,6 +1295,7 @@
 		top: 0;
 		z-index: 6;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
 		margin: 0 -12px 8px;
@@ -1124,7 +1310,7 @@
 		color: var(--down);
 		font-weight: 600;
 	}
-	.pickbar .del:disabled {
+	.pickbar button:disabled {
 		opacity: 0.4;
 	}
 	.sorthint {
@@ -1211,10 +1397,24 @@
 	}
 	/* the single block's rules put the tools into its fifth column: here they stand in the last one */
 	.bothb .bg > .gtools,
-	.bothb .bg.row > .icon {
+	.bothb .bg.row > .rtools {
 		grid-column: auto;
 		grid-row: auto;
 		justify-self: end;
+	}
+	.rtools {
+		display: flex;
+		justify-content: flex-end;
+		gap: 2px;
+	}
+	/* a row's plan divided in halves between the two; green — it already is */
+	.icon.half {
+		font-size: 15px;
+		font-weight: 700;
+	}
+	.icon.half.even {
+		color: var(--up);
+		cursor: default;
 	}
 	.bothb .bg > .ncell {
 		grid-column: auto;
@@ -1231,10 +1431,22 @@
 			grid-column: 1 / 4;
 			grid-row: 1;
 		}
-		.bothb .bg.row > .icon,
-		.bothb .bg > .gtools {
+		.bothb .bg > .gtools,
+		.bothb .bg.row .rtools > .more {
 			grid-column: 4;
 			grid-row: 1;
+		}
+		/* the halves button stands by the numbers it divides — and only while the plan is shown */
+		.bothb .bg.row > .rtools {
+			display: contents;
+		}
+		.bothb .bg.row .rtools > .half {
+			grid-column: 4;
+			grid-row: 2;
+			width: 26px;
+		}
+		.bothb:not(.showplan) .bg.row .half {
+			display: none;
 		}
 		.bg.bhead > span:first-child {
 			display: none;
@@ -1529,12 +1741,162 @@
 		align-items: center;
 		min-width: 0;
 	}
-	/* the family's expense: a small sign by the name */
+	/* the family's expense: a small sign by the name; one person's — a figure of that person's colour */
 	.sh {
 		flex: none;
 		display: inline-flex;
 		padding-inline: 2px 6px;
 		color: var(--muted);
+	}
+	.sh.who {
+		color: var(--c);
+	}
+	/* the name keeps its width inside the comment's wrapper */
+	.ncell > :global(.cm) {
+		flex: 1 1 auto;
+	}
+	/* who pays for what */
+	.wh {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.wh h2 {
+		margin: 0;
+	}
+	.wt {
+		width: 100%;
+		max-width: 560px;
+		margin-top: 8px;
+		border-collapse: collapse;
+		font-size: 14px;
+	}
+	.wt th,
+	.wt td {
+		padding: 7px 4px;
+		border-bottom: 1px solid var(--line);
+		text-align: end;
+		font-weight: 400;
+		white-space: nowrap;
+	}
+	.wt thead th {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.wt tbody th,
+	.wt tfoot th {
+		text-align: start;
+		white-space: normal;
+	}
+	.wt th .dot {
+		display: inline-block;
+		margin-inline-end: 6px;
+	}
+	.wt .fam {
+		font-weight: 700;
+	}
+	/* a group's name in «на семью по группам» leads to the group in the table */
+	.wt .lnk {
+		padding: 0;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		text-decoration: underline dotted;
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	.wt tfoot th,
+	.wt tfoot td {
+		border-bottom: none;
+		border-top: 2px solid var(--line);
+		font-weight: 700;
+	}
+	.wt.wg tbody tr:last-child th,
+	.wt.wg tbody tr:last-child td {
+		border-bottom: none;
+	}
+	.share {
+		display: grid;
+		gap: 5px;
+		max-width: 560px;
+		margin-top: 12px;
+		font-size: 13px;
+	}
+	.sharebar {
+		display: flex;
+		gap: 2px;
+		height: 8px;
+	}
+	.sharebar i {
+		flex: 0 0 0;
+		min-width: 4px;
+		border-radius: 4px;
+		background: var(--c);
+	}
+	.sharelabels {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 16px;
+	}
+	.sharelabels > span {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.wtoggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 36px;
+		margin-top: 8px;
+		padding: 0;
+		border: none;
+		background: none;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.wtoggle :global(svg) {
+		transition: transform 0.15s;
+	}
+	.wtoggle[aria-expanded='false'] :global(svg) {
+		transform: rotate(-90deg);
+	}
+	:global([dir='rtl']) .wtoggle[aria-expanded='false'] :global(svg) {
+		transform: rotate(90deg);
+	}
+	.whomseg {
+		grid-auto-flow: row;
+		grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+	}
+	.whomseg button {
+		min-width: 0;
+		padding: 4px 6px;
+		font-size: 13px;
+		line-height: 1.15;
+	}
+	.whomseg button.on {
+		background: var(--surface);
+		font-weight: 700;
+		box-shadow: 0 0 0 1px var(--line);
+	}
+	.sheet textarea {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 54px;
+		padding: 8px 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		color: inherit;
+		font: inherit;
+		font-size: 16px;
+		resize: vertical;
 	}
 	.name {
 		box-sizing: border-box;
@@ -1740,6 +2102,9 @@
 		border-radius: 16px 16px 0 0;
 		background: var(--surface);
 		box-shadow: 0 -10px 30px rgb(0 0 0 / 0.2);
+		/* a long list of a category's settings scrolls inside the sheet, not off the screen */
+		max-height: 88dvh;
+		overflow-y: auto;
 	}
 	.sheet header {
 		display: flex;

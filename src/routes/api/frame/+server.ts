@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
-import { copyPlan, getFrame, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, splitPlan, setCell, setSplit, setTagCell } from '#lib/server/frame.js';
+import { copyPlan, getFrame, markShared, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, splitPlan, setCell, setSplit, setTagCell } from '#lib/server/frame.js';
 
 /** GET ?m=YYYY-MM — the month's frame: categories, plans and facts, incomes */
 export function GET({ url }) {
@@ -27,6 +27,7 @@ export async function POST({ request }) {
 		else if (b.action === 'merge') mergeCategories(db, b.id, b.into);
 		else if (b.action === 'order') orderCategories(db, b.ids);
 		else if (b.action === 'half') splitPlan(db, b.categoryId, b.month);
+		else if (b.action === 'mark') markShared(db, b.ids, b.shared);
 		else if (b.action === 'remove') removeCategories(db, b.ids);
 		else if (b.action === 'split') setSplit(db, b.split);
 		else error(400, 'unknown action');

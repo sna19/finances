@@ -89,6 +89,12 @@ export const categories = sqliteTable(
 		name: text().notNull(),
 		/** an expense of the family, not of the person alone (stage 5); on a group — all of its categories */
 		shared: integer({ mode: 'boolean' }).notNull().default(false),
+		/**
+		 * Whom it is for, when it is not the family's (3.12.2026): one of the people — whoever pays it; null — the one who
+		 * pays (as its group says, when it says); 0 — the one who pays, whatever the group says. With `shared` this
+		 * makes the answers to «для кого»: the family, me, the other, whoever pays.
+		 */
+		forPersonId: integer(),
 		/** how often it is paid, in months: 1 — every month; 2, 3, 4, 6, 12 — once in so many, counted from `anchor` */
 		every: integer().notNull().default(1),
 		/** YYYY-MM: a month in which it is paid */

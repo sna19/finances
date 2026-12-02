@@ -23,4 +23,7 @@ export async function saveComment(key: string, text: string) {
 	else delete comments.map[key];
 }
 
+/** the comment of a category (or a group) itself: one for all months */
+export const catKey = (categoryId: number) => `cat:${categoryId}`;
+
 export const cellKey = (categoryId: number, personId: number, month: string, what: 'plan' | 'fact') => `cell:${categoryId}:${personId}:${month}:${what}`;

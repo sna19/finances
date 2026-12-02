@@ -17,7 +17,63 @@ export function isSplit(v: unknown): v is Split {
 
 /** A category is the family's when it is marked so, or its group is */
 export function isShared(c: Category, cats: Category[]): boolean {
-	return c.shared || (c.parentId !== null && !!cats.find((g) => g.id === c.parentId)?.shared);
+	return purposeOf(c, cats) === 'family';
+}
+
+/**
+ * Whom a category is for (owner 3.12.2026: «отделить личные расходы и расходы на семью… сколько всего я плачу за
+ * семью, сколько она, сколько вся сумма»): the family, one of the people, or — nothing said — whoever pays it. Its
+ * own answer first, then its group's: a category of the family's group may be one person's own, or — `forPersonId`
+ * 0 — said to be whoever's pays it. «Кто платит» is another matter: that is the column the number stands in.
+ */
+export type Purpose = 'family' | number | null;
+export function purposeOf(c: Category, cats: Category[]): Purpose {
+	if (c.shared) return 'family';
+	if (c.forPersonId != null) return c.forPersonId || null;
+	const g = c.parentId !== null ? cats.find((x) => x.id === c.parentId) : undefined;
+	if (g?.shared) return 'family';
+	return g?.forPersonId || null;
+}
+
+export interface PurposeSums {
+	/** paid for the family, for oneself, for the other person */
+	family: number;
+	own: number;
+	other: number;
+	total: number;
+}
+/** What a person pays in a month by whom it is for — of the plan (what is switched off not counted) or of the fact */
+export function purposeSums(personId: number, cats: Category[], cells: Cell[], what: 'plan' | 'fact'): PurposeSums {
+	const out: PurposeSums = { family: 0, own: 0, other: 0, total: 0 };
+	const by = new Map(cats.map((c) => [c.id, c]));
+	for (const cell of cells) {
+		const c = by.get(cell.categoryId);
+		if (!c || cell.personId !== personId) continue;
+		const v = what === 'plan' ? (cell.off ? 0 : (cell.plan ?? 0)) : (cell.fact ?? 0);
+		const p = purposeOf(c, cats);
+		out[p === 'family' ? 'family' : p === null || p === personId ? 'own' : 'other'] += v;
+		out.total += v;
+	}
+	return out;
+}
+
+/** What is paid for the family, group by group: each person's part and the sum; the categories outside groups — last */
+export function familyByGroup(people: number[], cats: Category[], cells: Cell[], what: 'plan' | 'fact') {
+	const by = new Map(cats.map((c) => [c.id, c]));
+	const rows = new Map<number, { id: number; name: string; sums: number[]; total: number }>();
+	for (const cell of cells) {
+		const c = by.get(cell.categoryId);
+		const i = people.indexOf(cell.personId);
+		if (!c || i < 0 || purposeOf(c, cats) !== 'family') continue;
+		const v = what === 'plan' ? (cell.off ? 0 : (cell.plan ?? 0)) : (cell.fact ?? 0);
+		if (!v) continue;
+		const g = c.parentId !== null ? by.get(c.parentId) : undefined;
+		const row = rows.get(g?.id ?? 0) ?? { id: g?.id ?? 0, name: g?.name ?? '', sums: people.map(() => 0), total: 0 };
+		row.sums[i] += v;
+		row.total += v;
+		rows.set(row.id, row);
+	}
+	return [...rows.values()].sort((a, b) => Number(!a.id) - Number(!b.id) || b.total - a.total);
 }
 
 /** What a person paid for the family in a month: the fact of their shared categories */

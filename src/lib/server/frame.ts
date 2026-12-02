@@ -12,7 +12,7 @@ import { dropTags, listTags, setTags, tagId, tagsOf } from './tags.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
-const CAT = `select id, parent_id as parentId, is_group as isGroup, name, shared, every, anchor, sort_order as sortOrder, archived_at as archivedAt from categories`;
+const CAT = `select id, parent_id as parentId, is_group as isGroup, name, shared, for_person_id as forPersonId, every, anchor, sort_order as sortOrder, archived_at as archivedAt from categories`;
 type Raw = Omit<Category, 'isGroup' | 'archived' | 'shared'> & { isGroup: number; shared: number; archivedAt: string | null };
 const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGroup, shared: !!r.shared, archived: archivedAt !== null });
 
@@ -189,7 +189,17 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 			db.transaction(() => sibs.forEach((x, k) => set.run(orders[k] === orders[k - 1] ? orders[k] + k : orders[k], x.id)))();
 		}
 	}
-	if (b.shared !== undefined) db.prepare('update categories set shared = ? where id = ?').run(b.shared ? 1 : 0, c.id);
+	if (b.shared !== undefined) db.prepare('update categories set shared = ?, for_person_id = case when ? then null else for_person_id end where id = ?').run(b.shared ? 1 : 0, b.shared ? 1 : 0, c.id);
+	// whom it is for: the family, one of the people, or — nothing said — whoever pays
+	if (b.forWhom !== undefined) {
+		if (b.forWhom === 'family') db.prepare('update categories set shared = 1, for_person_id = null where id = ?').run(c.id);
+		else if (b.forWhom === null || b.forWhom === 'payer') {
+			// in a group that has an answer of its own «whoever pays» has to be said, or the group's answer would return
+			const g = !c.isGroup && c.parentId !== null ? category(db, c.parentId) : null;
+			db.prepare('update categories set shared = 0, for_person_id = ? where id = ?').run(g && (g.shared || g.forPersonId) ? 0 : null, c.id);
+		}
+		else db.prepare('update categories set shared = 0, for_person_id = ? where id = ?').run(person(db, b.forWhom), c.id);
+	}
 	if (b.tags !== undefined) setTags(db, 'cat', c.id, b.tags);
 	if (b.every !== undefined) {
 		if (c.isGroup || !(EVERY as readonly number[]).includes(b.every as number)) throw new InputError('Как часто: каждый месяц или раз в 2, 3, 4, 6, 12 месяцев');
@@ -260,6 +270,26 @@ export function splitPlan(db: Database.Database, categoryId: unknown, month: unk
 }
 
 /**
+ * Several categories marked the family's, or the mark taken off, at once (owner 3.12.2026: «выбрать множество и
+ * пометить или отменить сразу все выбранные»). Taken off a category whose group stays the family's, the mark would
+ * come back from the group — so such a category is said to be whoever's pays it.
+ */
+export function markShared(db: Database.Database, ids: unknown, shared: unknown) {
+	if (!Array.isArray(ids) || ids.some((x) => !Number.isInteger(x))) throw new InputError('Что отметить — список категорий');
+	const picked = new Set(ids as number[]);
+	const all = listCategories(db);
+	const on = db.prepare('update categories set shared = 1, for_person_id = null where id = ?');
+	const off = db.prepare('update categories set shared = 0 where id = ?');
+	const own = db.prepare('update categories set shared = 0, for_person_id = coalesce(for_person_id, 0) where id = ?');
+	db.transaction(() => {
+		for (const c of all.filter((x) => picked.has(x.id))) {
+			const g = !c.isGroup && c.parentId !== null && !picked.has(c.parentId) ? all.find((x) => x.id === c.parentId) : undefined;
+			(shared ? on : g?.shared ? own : off).run(c.id);
+		}
+	})();
+}
+
+/**
  * Neighbours in a new order (a drag): the ids of one level — the categories of a group, or the top level — as they
  * now stand. They take the places they had among themselves, so the other levels are not disturbed.
  */
@@ -306,6 +336,7 @@ export function removeCategories(db: Database.Database, ids: unknown): { deleted
 				out.archived++;
 			} else {
 				db.prepare(`delete from comments where key like ?`).run(`cell:${c.id}:%`);
+				db.prepare(`delete from comments where key = ?`).run(`cat:${c.id}`);
 				dropTags(db, 'cat', c.id);
 				del.run(c.id);
 				out.deleted++;
@@ -314,7 +345,10 @@ export function removeCategories(db: Database.Database, ids: unknown): { deleted
 		for (const g of all.filter((x) => picked.has(x.id) && x.isGroup)) {
 			const left = db.prepare('select count(*) as n from categories where parent_id = ?').get(g.id) as { n: number };
 			if (kept.has(g.id) || left.n) archive.run(g.id);
-			else del.run(g.id);
+			else {
+				db.prepare(`delete from comments where key = ?`).run(`cat:${g.id}`);
+				del.run(g.id);
+			}
 		}
 	})();
 	return out;

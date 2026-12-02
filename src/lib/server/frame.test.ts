@@ -72,9 +72,12 @@ describe('categories', () => {
 		expect(setComment(db, key(food), 'праздник')).toBe('праздник');
 		expect(listComments(db)).toEqual({ [key(twin)]: 'гости', [key(food)]: 'праздник' });
 		expect(() => setComment(db, 'lines:1', 'x')).toThrow(InputError);
+		// a category itself carries a comment too, one for all months
+		setComment(db, `cat:${twin}`, 'договор до марта');
 		mergeCategories(db, twin, food);
-		expect(listComments(db)).toEqual({ [key(food)]: 'праздник\nгости' });
+		expect(listComments(db)).toEqual({ [key(food)]: 'праздник\nгости', [`cat:${food}`]: 'договор до марта' });
 		expect(setComment(db, key(food), '')).toBeNull();
+		expect(setComment(db, `cat:${food}`, '')).toBeNull();
 		expect(listComments(db)).toEqual({});
 	});
 

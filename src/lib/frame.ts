@@ -10,6 +10,8 @@ export interface Category {
 	name: string;
 	/** the family's expense (stage 5); on a group — all of its categories */
 	shared: boolean;
+	/** not the family's: the person it is for (whoever pays); null — as its group, or the one who pays; 0 — the one who pays, whatever its group says */
+	forPersonId?: number | null;
 	/** paid once in so many months (1 — every month), counted from `anchor` (YYYY-MM) */
 	every: number;
 	anchor: string | null;
