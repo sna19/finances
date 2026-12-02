@@ -1,0 +1,197 @@
+<script lang="ts">
+	import Banknote from '@lucide/svelte/icons/banknote';
+	import Plus from '@lucide/svelte/icons/plus';
+	import X from '@lucide/svelte/icons/x';
+	import HelpIcon from './help/HelpIcon.svelte';
+	import Money from './Money.svelte';
+	import type { Category } from './frame.js';
+	import type { Expense } from './month.js';
+	import { i18n, t } from './i18n.svelte.js';
+
+	/**
+	 * The month's journal: the expenses written as they happened, the latest day first. A record is opened by a
+	 * tap; a category's button in the table narrows the list to that category.
+	 */
+	interface Props {
+		expenses: Expense[];
+		categories: Category[];
+		people: { id: number; name: string; tint: string }[];
+		/** only this category's records */
+		only: number | null;
+		/** a closed month: read, not written */
+		locked: boolean;
+		onOnly: (id: number | null) => void;
+		onEdit: (e: Expense) => void;
+		onAdd: () => void;
+	}
+	let { expenses, categories, people, only, locked, onOnly, onEdit, onAdd }: Props = $props();
+	let all = $state(false);
+
+	const name = (id: number) => categories.find((c) => c.id === id)?.name ?? '';
+	const list = $derived(expenses.filter((e) => only === null || e.categoryId === only));
+	const total = $derived(list.reduce((n, e) => n + e.amount, 0));
+	const shown = $derived(all ? list : list.slice(0, 8));
+	const days = $derived.by(() => {
+		const out: { date: string; rows: Expense[] }[] = [];
+		for (const e of shown) {
+			if (out.at(-1)?.date !== e.date) out.push({ date: e.date, rows: [] });
+			out.at(-1)!.rows.push(e);
+		}
+		return out;
+	});
+	const dayName = (d: string) => new Intl.DateTimeFormat(i18n.locale, { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+</script>
+
+<section class="card" id="journal">
+	<header>
+		<h2>{t('journal.title')} <HelpIcon topic="journal.expense" /></h2>
+		{#if list.length}<b><Money value={total} /></b>{/if}
+	</header>
+	{#if only !== null}
+		<p class="only"><button onclick={() => onOnly(null)}>{name(only)} <X size={13} /></button></p>
+	{/if}
+	{#if !list.length}
+		<p class="note">{only === null ? t('journal.empty') : t('journal.empty.cat')}</p>
+	{/if}
+	{#each days as d (d.date)}
+		<h3>{dayName(d.date)}</h3>
+		<ul>
+			{#each d.rows as e (e.id)}
+				{@const p = people.find((x) => x.id === e.personId)}
+				<li>
+					<button class="row" disabled={locked} onclick={() => onEdit(e)} aria-label="{name(e.categoryId)}: {e.amount / 100}">
+						<span class="dot" style:--c={p?.tint} title={p?.name}></span>
+						<span class="what"><span class="cat">{name(e.categoryId)}</span>{#if e.note}<span class="memo">{e.note}</span>{/if}</span>
+						{#if e.cash}<span class="cash" title={t('exp.cash')}><Banknote size={15} /></span>{/if}
+						<span class="sum"><Money value={e.amount} /></span>
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/each}
+	<footer>
+		{#if list.length > 8}<button class="more" onclick={() => (all = !all)}>{all ? t('journal.less') : `${t('journal.all')} · ${list.length}`}</button>{/if}
+		{#if !locked}<button class="add" onclick={onAdd}><Plus size={15} /> {t('exp.title')}</button>{/if}
+	</footer>
+</section>
+
+<style>
+	.card {
+		max-width: 600px;
+		box-sizing: border-box;
+		margin-top: 12px;
+		padding: 12px 14px;
+		border-radius: var(--r);
+		background: var(--surface);
+		scroll-margin-top: 70px;
+	}
+	header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-size: 18px;
+	}
+	h3 {
+		margin: 12px 0 2px;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--muted);
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	li + li {
+		border-top: 1px solid var(--line);
+	}
+	.row {
+		display: grid;
+		grid-template-columns: 10px minmax(0, 1fr) auto auto;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		min-height: 44px;
+		padding: 4px 0;
+		border: none;
+		background: none;
+		color: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.row:disabled {
+		cursor: default;
+	}
+	.dot {
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: var(--c);
+	}
+	.what {
+		display: grid;
+		min-width: 0;
+	}
+	.cat,
+	.memo {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.memo {
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.cash {
+		display: inline-flex;
+		color: var(--muted);
+	}
+	.sum {
+		font-weight: 600;
+	}
+	.note {
+		margin: 8px 0 0;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.only {
+		margin: 8px 0 0;
+	}
+	.only button,
+	footer button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		font-size: 13px;
+		cursor: pointer;
+	}
+	.only button {
+		border-color: var(--text);
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 600;
+	}
+	footer {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 12px;
+	}
+	footer .more {
+		border-color: transparent;
+		color: var(--muted);
+		text-decoration: underline;
+	}
+</style>

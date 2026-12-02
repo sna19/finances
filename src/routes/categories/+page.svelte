@@ -6,6 +6,7 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Archive from '@lucide/svelte/icons/archive';
 	import Users from '@lucide/svelte/icons/users';
+	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
 	import User from '@lucide/svelte/icons/user';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -20,11 +21,15 @@
 	import { catKey, cellKey, comments, loadComments, saveComment } from '#lib/comments.svelte.js';
 	import { familyByGroup, purposeOf, purposeSums, settle, sharedPaid, type Purpose, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
+	import MonthCard from '#lib/MonthCard.svelte';
+	import ExpenseSheet from '#lib/ExpenseSheet.svelte';
+	import Journal from '#lib/Journal.svelte';
+	import { monthReview, planOf, type Expense, type MonthState } from '#lib/month.js';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame, type TagCell } from '#lib/frame.js';
-	import { fmt } from '#lib/money.js';
+	import { fmt, periodOf } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -54,6 +59,9 @@
 		due: { goalId: number; name: string; amount: number; personId: number; categoryId: number | null }[];
 		tagCells: TagCell[];
 		incomes: { id: number; personId: number; label: string; expr: string | null; amount: number | null }[];
+		state: MonthState;
+		prevNote: { month: string; note: string } | null;
+		expenses: Expense[];
 	}
 	let data = $state<Data | null>(null);
 	let problem = $state<string | null>(null);
@@ -170,7 +178,7 @@
 		const to = !manualOff(catId);
 		for (const c of planned(catId)) {
 			try {
-				const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, personId: c.personId, categoryId: catId, off: to });
+				const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, planOpen, personId: c.personId, categoryId: catId, off: to });
 				if (data && cell) data.cells = [...data.cells.filter((x) => x.categoryId !== catId || x.personId !== c.personId), cell];
 			} catch (e) {
 				problem = (e as Error).message;
@@ -309,7 +317,7 @@
 	const partCell = (catId: number, personId: number, tag: string) => partsOf(catId).find((c) => c.personId === personId && tagName(c.tagId).toLowerCase() === tag.toLowerCase());
 	async function setPart(personId: number, categoryId: number, tag: string, patch: { planExpr?: string; factExpr?: string }): Promise<string | null> {
 		try {
-			data = await api('/api/frame', { action: 'tagcell', month: ui.month, personId, categoryId, tag, ...patch });
+			data = await api('/api/frame', { action: 'tagcell', month: ui.month, planOpen, personId, categoryId, tag, ...patch });
 			return null;
 		} catch (e) {
 			return (e as Error).message;
@@ -444,10 +452,62 @@
 		}
 	}
 
+	/**
+	 * The month's phases (owner 2.12.2026): an approved plan is shown, not typed into, until it is opened on purpose —
+	 * the opening lasts while this month stays on the screen; a closed month takes nothing at all.
+	 */
+	let planOpen = $state(false);
+	const monthClosed = $derived(!!data?.state.closedAt);
+	const approved = $derived(!!data?.state.approvedAt);
+	const planLocked = $derived(monthClosed || (approved && !planOpen));
+	const lockHint = $derived(monthClosed ? t('month.locked.closed') : t('month.locked.plan'));
+	const review = $derived(monthReview(data?.categories ?? [], data?.cells ?? [], shownPeople.map((p) => p.id), approved));
+	/** charged by the balance and not put into categories — of the people shown; null while the balance has no charges */
+	const unsorted = $derived.by(() => {
+		const bs = shownPeople.map((p) => balanceOf(full(p.id)));
+		return bs.some((b) => b.charged) ? bs.reduce((n, b) => n + b.unsorted, 0) : null;
+	});
+	function showState(f: 'unpaid' | 'over') {
+		stateF = f;
+		document.querySelector('.filters')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
+	// ── the month's journal: an expense written when it happens ───────────────────────────────────────────────
+	let expense = $state<Partial<Expense> | null>(null);
+	let journalOnly = $state<number | null>(null);
+	const shownExpenses = $derived((data?.expenses ?? []).filter((e) => ui.view === 'all' || e.personId === ui.view));
+	const records = (catId: number, personId?: number) => (data?.expenses ?? []).filter((e) => e.categoryId === catId && (personId === undefined ? ui.view === 'all' || e.personId === ui.view : e.personId === personId));
+	const recentCats = $derived([...new Set([...(data?.expenses ?? [])].sort((a, b) => b.id - a.id).map((e) => e.categoryId))]);
+	const sheetPeople = $derived((data?.people ?? []).map((p) => ({ id: p.id, name: p.name, tint: tint(p) })));
+	/** a new record's day: today in the month that runs now, the month's first day in any other */
+	const expenseDay = $derived.by(() => {
+		const d = new Date();
+		const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+		const { from, to } = periodOf(ui.month, ui.period);
+		return today >= from && today <= to ? today : from;
+	});
+	const newExpense = (categoryId?: number) => (expense = { ...(categoryId ? { categoryId } : {}), ...(typeof ui.view === 'number' ? { personId: ui.view } : {}) });
+	async function saveExpense(body: Record<string, unknown>): Promise<string | null> {
+		try {
+			data = await api('/api/frame', { action: 'expense', month: ui.month, ...body });
+			return null;
+		} catch (e) {
+			return (e as Error).message;
+		}
+	}
+	function showRecords(catId: number) {
+		journalOnly = catId;
+		document.getElementById('journal')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
+	/** a cell with records holds the whole: typed into, it shows the whole as a number, not the part without records */
+	const factExpr = (catId: number, personId: number, c: Cell | null | undefined) => (records(catId, personId).length && c?.fact != null ? String(c.fact / 100) : (c?.factExpr ?? null));
+	/** the plan of a cell differs from what was approved */
+	const changedPlan = (c: Cell | null | undefined) => approved && (c ? planOf(c) : 0) !== (c?.plan0 ?? 0);
+	const wasHint = (c: Cell | null | undefined) => (changedPlan(c) ? `${t('month.was')}: ${fmt(c?.plan0 ?? 0, i18n.locale)}` : undefined);
+
 	async function load(m = ui.month) {
 		try {
 			data = await api(`/api/frame?m=${m}`);
-			if (m !== ui.month) recorded = false;
+			if (m !== ui.month) ((recorded = false), (planOpen = false), (journalOnly = null));
 			ui.month = m;
 			problem = null;
 		} catch (e) {
@@ -462,7 +522,7 @@
 	/** an action that answers with the whole frame again */
 	async function act(body: Record<string, unknown>) {
 		try {
-			data = await api('/api/frame', { month: ui.month, ...body });
+			data = await api('/api/frame', { month: ui.month, planOpen, ...body });
 			problem = null;
 			return true;
 		} catch (e) {
@@ -472,7 +532,7 @@
 	}
 	async function setCell(personId: number, categoryId: number, patch: { planExpr?: string; factExpr?: string }): Promise<string | null> {
 		try {
-			const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, personId, categoryId, ...patch });
+			const { cell } = await api('/api/frame', { action: 'cell', month: ui.month, planOpen, personId, categoryId, ...patch });
 			if (data) data.cells = [...data.cells.filter((c) => c.categoryId !== categoryId || c.personId !== personId), ...(cell ? [cell] : [])];
 			return null;
 		} catch (e) {
@@ -577,8 +637,8 @@
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
 								{@render marks(r.cat, f.personId)}
 							</span>
-							<Comment text={comments.map[kp]} onSave={(x) => saveComment(kp, x)}><AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment>
-							<Comment text={comments.map[kf]} onSave={(x) => saveComment(kf, x)}><AmountInput col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={r.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment>
+							<span class="pcw" class:chg={changedPlan(r.cell)} title={wasHint(r.cell)}><Comment text={comments.map[kp]} onSave={(x) => saveComment(kp, x)}><AmountInput quiet locked={planLocked} lockedHint={lockHint} col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment></span>
+							<Comment text={comments.map[kf]} onSave={(x) => saveComment(kf, x)}><AmountInput locked={monthClosed} lockedHint={lockHint} col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={factExpr(r.cat.id, f.personId, r.cell)} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment>
 							<span class="r num left {sign(r.left)}">{r.plan || r.fact ? fmt(r.left, i18n.locale, { sign: true }) : ''}</span>
 							<span class="r num run">{r.fact ? fmt(r.runningFact, i18n.locale) : ''}</span>
 							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
@@ -718,11 +778,12 @@
 {/snippet}
 
 {#snippet marks(c: Category, personId: number | undefined)}
-	{#if manualOff(c.id)}<button class="ev offb" title={t('cat.off.on')} onclick={() => switchOff(c.id)}>{t('cat.off')}</button>{/if}
+	{#if manualOff(c.id)}<button class="ev offb" title={t('cat.off.on')} disabled={planLocked} onclick={() => switchOff(c.id)}>{t('cat.off')}</button>{/if}
 	{#each tagsOf(c) as tg (tg)}<button class="tg" onclick={() => (onlyTag = onlyTag === tg ? null : tg)}>#{tagName(tg)}</button>{/each}
+	{#if records(c.id, personId).length}<button class="tg rec" title={t('exp.count')} aria-label="{t('exp.count')}: {c.name}" onclick={() => showRecords(c.id)}><ReceiptText size={12} />{records(c.id, personId).length}</button>{/if}
 	{#if cellsOf(c.id, personId).length}
 		{@const done = isPaid(c.id, personId)}
-		<button class="paid" class:on={done} role="checkbox" aria-checked={done} aria-label="{t('cat.paid')}: {c.name}" title={t('cat.paid')} onclick={() => togglePaid(c.id, personId)}>{#if done}<Check size={13} />{/if}</button>
+		<button class="paid" class:on={done} role="checkbox" aria-checked={done} aria-label="{t('cat.paid')}: {c.name}" title={t('cat.paid')} disabled={monthClosed} onclick={() => togglePaid(c.id, personId)}>{#if done}<Check size={13} />{/if}</button>
 	{/if}
 {/snippet}
 
@@ -732,8 +793,8 @@
 		{#each names as tg (tg)}
 			<div class="{kind} prow">
 				<span class="ncell ptag">#{tg}</span>
-				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'pc' : ''}><AmountInput quiet col="tp-{pid}" label="{t('frame.plan')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.plan ?? null} expr={partCell(c.id, pid, tg)?.planExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { planExpr: x })} /></span>{/each}
-				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'fc' : ''}><AmountInput col="tf-{pid}" label="{t('frame.fact')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.fact ?? null} expr={partCell(c.id, pid, tg)?.factExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { factExpr: x })} /></span>{/each}
+				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'pc' : ''}><AmountInput quiet locked={planLocked} lockedHint={lockHint} col="tp-{pid}" label="{t('frame.plan')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.plan ?? null} expr={partCell(c.id, pid, tg)?.planExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { planExpr: x })} /></span>{/each}
+				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'fc' : ''}><AmountInput locked={monthClosed} lockedHint={lockHint} col="tf-{pid}" label="{t('frame.fact')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.fact ?? null} expr={partCell(c.id, pid, tg)?.factExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { factExpr: x })} /></span>{/each}
 				{#if kind === 'bg'}<span class="r num tn">{fmt(pids.reduce((n, pid) => n + (partCell(c.id, pid, tg)?.[val] ?? 0), 0) || null, i18n.locale)}</span><span class="tw"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{:else}<span class="left"></span><span class="run"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{/if}
 			</div>
 		{/each}
@@ -814,16 +875,16 @@
 							</span>
 							{#each frames as f, i (f.personId)}
 								{@const k = cellKey(r.cat.id, f.personId, ui.month, 'plan')}
-								<span class="pc"><Comment text={comments.map[k]} onSave={(x) => saveComment(k, x)}><AmountInput quiet col="plan-{f.personId}" label="{t('frame.plan')}, {person(f.personId)?.name}: {r.cat.name}" value={r.cells[i]?.cell?.plan ?? null} expr={r.cells[i]?.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment></span>
+								<span class="pc" class:chg={changedPlan(r.cells[i]?.cell)} title={wasHint(r.cells[i]?.cell)}><Comment text={comments.map[k]} onSave={(x) => saveComment(k, x)}><AmountInput quiet locked={planLocked} lockedHint={lockHint} col="plan-{f.personId}" label="{t('frame.plan')}, {person(f.personId)?.name}: {r.cat.name}" value={r.cells[i]?.cell?.plan ?? null} expr={r.cells[i]?.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment></span>
 							{/each}
 							{#each frames as f, i (f.personId)}
 								{@const k = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
-								<span class="fc"><Comment text={comments.map[k]} onSave={(x) => saveComment(k, x)}><AmountInput col="fact-{f.personId}" label="{t('frame.fact')}, {person(f.personId)?.name}: {r.cat.name}" value={r.cells[i]?.cell?.fact ?? null} expr={r.cells[i]?.cell?.factExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment></span>
+								<span class="fc"><Comment text={comments.map[k]} onSave={(x) => saveComment(k, x)}><AmountInput locked={monthClosed} lockedHint={lockHint} col="fact-{f.personId}" label="{t('frame.fact')}, {person(f.personId)?.name}: {r.cat.name}" value={r.cells[i]?.cell?.fact ?? null} expr={factExpr(r.cat.id, f.personId, r.cells[i]?.cell)} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment></span>
 							{/each}
 							<span class="r num tn">{sum(val === 'plan' ? plans : facts) ? fmt(sum(val === 'plan' ? plans : facts), i18n.locale) : ''}</span>
 							<span class="r num tw {sign(sum(plans) - sum(facts))}">{sum(plans) || sum(facts) ? fmt(sum(plans) - sum(facts), i18n.locale, { sign: true }) : ''}</span>
 							<span class="rtools">
-								{#if frames.length === 2 && sum(plans) > 0 && !hasPlanParts(r.cat.id)}<button class="icon half" class:even={halved(plans)} disabled={halved(plans)} aria-label="{t('cat.half')}: {r.cat.name}" title={halved(plans) ? t('cat.half.done') : t('cat.half')} onclick={() => act({ action: 'half', categoryId: r.cat.id })}>½</button>{/if}
+								{#if frames.length === 2 && sum(plans) > 0 && !hasPlanParts(r.cat.id) && !planLocked}<button class="icon half" class:even={halved(plans)} disabled={halved(plans)} aria-label="{t('cat.half')}: {r.cat.name}" title={halved(plans) ? t('cat.half.done') : t('cat.half')} onclick={() => act({ action: 'half', categoryId: r.cat.id })}>½</button>{/if}
 								<button class="icon more" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
 							</span>
 						</div>
@@ -861,10 +922,13 @@
 {#if data}
 	<ViewSwitch people={data.people} />
 	{#if data.categories.length}
+		<MonthCard state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
+	{/if}
+	{#if data.categories.length}
 		<div class="toolsrow">
 			<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
 			{#if notNowCount || showAll}<button class="allbtn" class:on={showAll} aria-pressed={showAll} onclick={toggleAll}>{t('cat.all')}{#if notNowCount && !showAll}&nbsp;· {notNowCount}{/if}</button>{/if}
-			{#if data.planMonths.length}<button class="allbtn" onclick={() => ((takeFrom = data!.planMonths.find((m) => m < ui.month) ?? data!.planMonths[0]), (takeReplace = false), (taking = true))}>{t('frame.take')}</button>{/if}
+			{#if data.planMonths.length && !planLocked}<button class="allbtn" onclick={() => ((takeFrom = data!.planMonths.find((m) => m < ui.month) ?? data!.planMonths[0]), (takeReplace = false), (taking = true))}>{t('frame.take')}</button>{/if}
 			<span class="modes">
 				<button class:on={mode === 'pick'} aria-pressed={mode === 'pick'} onclick={() => setMode('pick')}>{t('cat.pick')}</button>
 				<button class:on={mode === 'sort'} aria-pressed={mode === 'sort'} onclick={() => setMode('sort')}>{t('cat.sort')}</button>
@@ -883,7 +947,7 @@
 		{:else if mode === 'sort'}
 			<p class="note sorthint">{t('cat.sort.hint')}</p>
 		{/if}
-		{#if dueLeft.length}
+		{#if dueLeft.length && !planLocked}
 			<div class="strip">
 				<span class="muted">{t('frame.due')} <HelpIcon topic="categories.due" size={15} /></span>
 				{#each dueLeft as g (g.goalId)}
@@ -980,6 +1044,18 @@
 			{#each shown as f (f.personId)}{@render block(f)}{/each}
 		</div>
 	{/if}
+	{#if data.categories.length}
+		<Journal expenses={shownExpenses} categories={data.categories} people={sheetPeople} only={journalOnly} locked={monthClosed} onOnly={(id) => (journalOnly = id)} onEdit={(e) => (expense = e)} onAdd={() => newExpense(journalOnly ?? undefined)} />
+		<!-- room under the last block: the button that writes an expense must not cover it -->
+		<div class="fabroom" aria-hidden="true"></div>
+		{#if !monthClosed}<button class="fab" aria-label={t('exp.fab')} title={t('exp.fab')} onclick={() => newExpense()}><Plus size={22} /><span>{t('exp.title')}</span></button>{/if}
+	{/if}
+{/if}
+
+{#if expense && data}
+	{#key expense}
+		<ExpenseSheet entry={expense} categories={data.categories} people={sheetPeople} recent={recentCats} day={expenseDay} onSave={saveExpense} onDelete={(id) => act({ action: 'expenseDelete', id })} onClose={() => (expense = null)} />
+	{/key}
 {/if}
 
 {#if taking && data}
@@ -1030,10 +1106,11 @@
 			<label class="lbl" for="ctags">{t('plan.tagsLabel')}</label>
 			<input id="ctags" list="cattags" autocomplete="off" placeholder={t('plan.tagAdd')} value={tagsOf(c).map(tagName).join(' ')} onchange={(e) => change({ tags: e.currentTarget.value.split(/[\s,]+/).map((x) => x.replace(/^#/, '')).filter(Boolean) })} />
 			<datalist id="cattags">{#each data?.tags ?? [] as tg (tg.id)}<option value={tg.name}></option>{/each}</datalist>
-			{#if (data?.people.length ?? 0) > 1 && cellsOf(c.id).some((x) => x.plan)}
+			{#if (data?.people.length ?? 0) > 1 && cellsOf(c.id).some((x) => x.plan) && !planLocked}
 				<button class="pill" onclick={() => act({ action: 'half', categoryId: c.id })}>{t('cat.half')}</button>
 			{/if}
-			{#if planned(c.id).length}
+			{#if !monthClosed}<button class="pill" onclick={() => (newExpense(c.id), (more = null))}><ReceiptText size={15} /> {t('exp.fab')}</button>{/if}
+			{#if planned(c.id).length && !planLocked}
 				<button class="pill" onclick={() => switchOff(c.id)}>{manualOff(c.id) ? t('cat.off.on') : t('cat.off.do')}</button>
 				<p class="note">{t('cat.off.hint')}</p>
 			{/if}
@@ -1313,6 +1390,55 @@
 	.pickbar button:disabled {
 		opacity: 0.4;
 	}
+	/* the plan of a cell changed after its approval: a small corner at the foot of the number */
+	.pcw {
+		position: relative;
+		display: block;
+		min-width: 0;
+	}
+	.chg {
+		position: relative;
+	}
+	.chg::after {
+		content: '';
+		position: absolute;
+		bottom: 3px;
+		right: 1px;
+		border-bottom: 7px solid var(--accent);
+		border-left: 7px solid transparent;
+		opacity: 0.55;
+		pointer-events: none;
+	}
+	/* a row's records in the journal */
+	.tg.rec {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		cursor: pointer;
+	}
+	/* write an expense: always under the thumb */
+	.fab {
+		position: fixed;
+		inset-inline-end: 16px;
+		bottom: calc(env(safe-area-inset-bottom) + 18px);
+		z-index: 15;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 52px;
+		padding: 0 18px 0 14px;
+		border: none;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-text);
+		font-size: 15px;
+		font-weight: 700;
+		box-shadow: 0 6px 18px rgb(0 0 0 / 0.28);
+		cursor: pointer;
+	}
+	.fabroom {
+		height: 76px;
+	}
 	.sorthint {
 		margin: 0 0 8px;
 	}
@@ -1424,7 +1550,16 @@
 	@media (max-width: 760px) {
 		/* a category's name takes a line of its own: under it — one number for each of the two and their sum */
 		.bg {
-			grid-template-columns: 1fr 1fr 1fr 26px;
+			/* minmax(0, …): a long sum must not push the table wider than the screen */
+			grid-template-columns: repeat(3, minmax(0, 1fr)) 26px;
+		}
+		.bg.total .num {
+			font-size: 14px;
+		}
+		/* the empty cell of the tools keeps its place by the heading, or the first sum would land in it */
+		.bg.total > span:last-child {
+			grid-column: 4;
+			grid-row: 1;
 		}
 		.bothb .bg > .ncell,
 		.bg.total > span:first-child {

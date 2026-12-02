@@ -13,8 +13,11 @@
 		col: string;
 		onCommit: (text: string) => Promise<string | null>;
 		quiet?: boolean;
+		/** shown, not typed into: the plan of an approved month, any number of a closed one; `lockedHint` says why */
+		locked?: boolean;
+		lockedHint?: string;
 	}
-	let { value, expr, label, col, onCommit, quiet = false }: Props = $props();
+	let { value, expr, label, col, onCommit, quiet = false, locked = false, lockedHint }: Props = $props();
 	let focused = $state(false);
 	let draft = $state('');
 	let error = $state<string | null>(null);
@@ -38,22 +41,25 @@
 	class="num"
 	class:bad={!!error}
 	class:quiet
+	class:locked
+	readonly={locked}
 	data-col={col}
 	inputmode="text"
 	autocomplete="off"
 	placeholder="—"
 	aria-label={label}
 	aria-invalid={!!error}
-	title={error ?? (isSum(expr) ? `= ${expr}` : undefined)}
+	title={error ?? (locked ? lockedHint : isSum(expr) ? `= ${expr}` : undefined)}
 	value={focused ? draft : fmt(value, i18n.locale)}
 	onfocus={(e) => {
+		if (locked) return;
 		draft = expr ?? '';
 		focused = true;
 		e.currentTarget.value = draft;
 		e.currentTarget.select();
 	}}
 	oninput={(e) => (draft = e.currentTarget.value)}
-	onblur={commit}
+	onblur={() => !locked && focused && commit()}
 	onkeydown={key}
 />
 
@@ -85,5 +91,12 @@
 	}
 	.bad {
 		border-color: var(--down);
+	}
+	.locked,
+	.locked:hover,
+	.locked:focus {
+		border-color: transparent;
+		background: none;
+		cursor: default;
 	}
 </style>

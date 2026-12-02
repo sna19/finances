@@ -9,6 +9,8 @@ import { DEFAULT_SPLIT, isSplit, type Split } from '../shared.js';
 import { listGoals } from './goals.js';
 import { moveCellComments } from './comments.js';
 import { dropTags, listTags, setTags, tagId, tagsOf } from './tags.js';
+import { entriesSum, listExpenses } from './expenses.js';
+import { monthState, prevNote } from './months.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
@@ -18,7 +20,7 @@ const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGro
 
 export const listCategories = (db: Database.Database) => (db.prepare(`${CAT} order by sort_order, id`).all() as Raw[]).map(cat);
 export const monthCells = (db: Database.Database, month: string) =>
-	(db.prepare(`select category_id as categoryId, person_id as personId, plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off from category_months where month = ?`).all(month) as (Omit<Cell, 'paid' | 'off'> & { paid: number; off: number })[]).map((c): Cell => ({ ...c, paid: !!c.paid, off: !!c.off }));
+	(db.prepare(`select category_id as categoryId, person_id as personId, plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off, plan0 from category_months where month = ?`).all(month) as (Omit<Cell, 'paid' | 'off'> & { paid: number; off: number })[]).map(({ plan0, ...c }): Cell => ({ ...c, paid: !!c.paid, off: !!c.off, ...(plan0 != null ? { plan0 } : {}) }));
 
 /**
  * The month's frame as the screen needs it: categories, the month's numbers, and from the month's balance — each
@@ -42,7 +44,7 @@ export function getFrame(db: Database.Database, month: string) {
 	const sourceNext = (db.prepare('select min(month) as m from category_months where month > ? and plan is not null').get(month) as { m: string | null }).m;
 	// 3.12.2026, the planner folded into the categories: the tags on them, and the future expenses due this month
 	const due = goals.filter((g) => !g.done && nextDue(g, month) === month).map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId, categoryId: g.categoryId ?? null }));
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income') };
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income'), state: monthState(db, month), prevNote: prevNote(db, month), expenses: listExpenses(db, month) };
 }
 
 /** How the family's shared expenses are split between the two; in halves until they say otherwise */
@@ -82,7 +84,7 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 	const c = category(db, b.categoryId);
 	const pid = person(db, b.personId);
 	if (c.isGroup) throw new InputError('Сумма ставится у категории, не у группы');
-	const cur = db.prepare('select plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off from category_months where category_id = ? and person_id = ? and month = ?').get(c.id, pid, b.month) as (Omit<Cell, 'categoryId' | 'personId' | 'paid' | 'off'> & { paid: number; off: number }) | undefined;
+	const cur = db.prepare('select plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off, plan0 from category_months where category_id = ? and person_id = ? and month = ?').get(c.id, pid, b.month) as (Omit<Cell, 'categoryId' | 'personId' | 'paid' | 'off'> & { paid: number; off: number }) | undefined;
 	const next = { planExpr: cur?.planExpr ?? null, plan: cur?.plan ?? null, factExpr: cur?.factExpr ?? null, fact: cur?.fact ?? null, paid: cur?.paid ? 1 : 0, off: cur?.off ? 1 : 0 };
 	if (b.off !== undefined) next.off = b.off ? 1 : 0;
 	for (const k of ['plan', 'fact'] as const) {
@@ -93,6 +95,14 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 		if (text && value === null) throw new InputError('Сумма — число или сумма чисел: 120+35.5');
 		next[`${k}Expr`] = text || null;
 		next[k] = value;
+		// a cell with records in the journal: what is typed into it is the whole fact — the records and the rest
+		const entries = k === 'fact' ? entriesSum(db, c.id, pid, b.month) : 0;
+		if (entries) {
+			if (value !== null && value < entries) throw new InputError(`Меньше, чем уже записано в журнале месяца (${entries / 100}): исправьте записи журнала`);
+			const rest = value === null ? 0 : value - entries;
+			next.factExpr = rest ? String(rest / 100) : null;
+			next.fact = value ?? entries;
+		}
 	}
 	// the tick «paid»: what was planned is what was spent, unless a fact is already typed
 	if (b.paid !== undefined) {
@@ -102,7 +112,9 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 			next.factExpr = next.planExpr;
 		}
 	}
-	if (next.plan === null && next.fact === null) {
+	// an empty cell is gone — unless it remembers the plan that was approved
+	const plan0 = (cur as { plan0?: number | null } | undefined)?.plan0 ?? null;
+	if (next.plan === null && next.fact === null && plan0 === null) {
 		db.prepare('delete from category_months where category_id = ? and person_id = ? and month = ?').run(c.id, pid, b.month);
 		return null;
 	}
@@ -110,7 +122,7 @@ export function setCell(db: Database.Database, b: Record<string, unknown>): Cell
 		`insert into category_months (category_id, person_id, month, plan_expr, plan, fact_expr, fact, paid, off) values (@id, @pid, @month, @planExpr, @plan, @factExpr, @fact, @paid, @off)
 		 on conflict (category_id, person_id, month) do update set plan_expr = @planExpr, plan = @plan, fact_expr = @factExpr, fact = @fact, paid = @paid, off = @off, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
 	).run({ id: c.id, pid, month: b.month, ...next });
-	return { categoryId: c.id, personId: pid, ...next, paid: !!next.paid, off: !!next.off };
+	return { categoryId: c.id, personId: pid, ...next, paid: !!next.paid, off: !!next.off, ...(plan0 !== null ? { plan0 } : {}) };
 }
 
 /**
@@ -377,9 +389,16 @@ export function mergeCategories(db: Database.Database, fromId: unknown, intoId: 
 		for (const c of cells) {
 			const cur = get.get(into.id, c.pid, c.month) as { planExpr: string | null; plan: number | null; factExpr: string | null; fact: number | null } | undefined;
 			const [px, pv] = add(cur?.plan ?? null, cur?.planExpr ?? null, c.plan, c.planExpr);
-			const [fx, fv] = add(cur?.fact ?? null, cur?.factExpr ?? null, c.fact, c.factExpr);
-			put.run(into.id, c.pid, c.month, px, pv, fx, fv);
+			// the fact holds the journal's records too: only the typed parts are joined, the records go along below
+			const typed = (fact: number | null, catId: number): number | null => {
+				const rest = fact === null ? null : fact - entriesSum(db, catId, c.pid, c.month);
+				return rest || null;
+			};
+			const [fx, fv] = add(typed(cur?.fact ?? null, into.id), cur?.factExpr ?? null, typed(c.fact, from.id), c.factExpr);
+			const records = entriesSum(db, into.id, c.pid, c.month) + entriesSum(db, from.id, c.pid, c.month);
+			put.run(into.id, c.pid, c.month, px, pv, fx, fv === null && !records ? null : (fv ?? 0) + records);
 		}
+		db.prepare('update expenses set category_id = ? where category_id = ?').run(into.id, from.id);
 		db.prepare('delete from category_months where category_id = ?').run(from.id);
 		db.prepare('update goals set category_id = ? where category_id = ?').run(into.id, from.id);
 		db.prepare('update plan_items set category_id = ? where category_id = ?').run(into.id, from.id);

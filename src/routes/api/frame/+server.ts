@@ -1,6 +1,8 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
+import { deleteExpense, saveExpense } from '#lib/server/expenses.js';
+import { approvePlan, closeMonth, guardMonth, reopenMonth, setMonthNote, unapprovePlan } from '#lib/server/months.js';
 import { copyPlan, getFrame, markShared, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, splitPlan, setCell, setSplit, setTagCell } from '#lib/server/frame.js';
 
 /** GET ?m=YYYY-MM — the month's frame: categories, plans and facts, incomes */
@@ -13,12 +15,17 @@ export function GET({ url }) {
 	}
 }
 
-/** POST { action: cell (personId, categoryId) | copyPlan | category | merge (id, into) | order (ids) | remove (ids) | seed, month, … } — answers with the month's frame again */
+/**
+ * POST { action: cell (personId, categoryId) | copyPlan | category | merge (id, into) | order (ids) | remove (ids) | seed |
+ * approve | unapprove | close (note) | reopen | note | expense (id?, categoryId, personId, amountExpr, date, note, cash) |
+ * expenseDelete (id), month, … } — answers with the month's frame again
+ */
 export async function POST({ request }) {
 	const b = await request.json().catch(() => null);
 	if (!b || typeof b.action !== 'string') error(400, 'expected { action, … }');
 	const db = getSqlite();
 	try {
+		guardMonth(db, b);
 		if (b.action === 'cell') return json({ cell: setCell(db, b), categoryId: b.categoryId });
 		if (b.action === 'tagcell') return setTagCell(db, b), json(getFrame(db, b.month));
 		if (b.action === 'copyPlan') copyPlan(db, b.month, Number.isInteger(b.personId) ? b.personId : undefined, b.from, b.replace === true);
@@ -30,6 +37,13 @@ export async function POST({ request }) {
 		else if (b.action === 'mark') markShared(db, b.ids, b.shared);
 		else if (b.action === 'remove') removeCategories(db, b.ids);
 		else if (b.action === 'split') setSplit(db, b.split);
+		else if (b.action === 'approve') approvePlan(db, b.month);
+		else if (b.action === 'unapprove') unapprovePlan(db, b.month);
+		else if (b.action === 'close') closeMonth(db, b.month, b.note);
+		else if (b.action === 'reopen') reopenMonth(db, b.month);
+		else if (b.action === 'note') setMonthNote(db, b.month, b.note);
+		else if (b.action === 'expense') saveExpense(db, b);
+		else if (b.action === 'expenseDelete') deleteExpense(db, b.id);
 		else error(400, 'unknown action');
 		return json(getFrame(db, b.month));
 	} catch (e) {

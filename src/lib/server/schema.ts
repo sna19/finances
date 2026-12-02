@@ -129,9 +129,57 @@ export const categoryMonths = sqliteTable(
 		paid: integer({ mode: 'boolean' }).notNull().default(false),
 		/** switched off for this month (3.12.2026): the plan is kept, not counted — it is not paid this month */
 		off: integer({ mode: 'boolean' }).notNull().default(false),
+		/**
+		 * The plan as it was approved (2.12.2026): what the month counted of this cell when its plan was approved —
+		 * 0 for one switched off. Null — the month's plan is not approved, or the cell was made after that.
+		 */
+		plan0: integer(),
 		updatedAt: now()
 	},
 	(t) => [primaryKey({ columns: [t.categoryId, t.personId, t.month] }), index('category_months_month').on(t.month)]
+);
+
+/**
+ * The month's three phases (2.12.2026): planned — its plan approved — closed. An approved plan is changed only on
+ * purpose (the cells keep what was approved in `plan0`); a closed month is not changed at all until it is opened.
+ * `note` — the owner's conclusions of the month, shown again when the next one is planned.
+ */
+export const monthStates = sqliteTable('month_states', {
+	/** YYYY-MM */
+	month: text().primaryKey(),
+	approvedAt: text(),
+	closedAt: text(),
+	note: text(),
+	updatedAt: now()
+});
+
+/**
+ * The month's journal (2.12.2026): an expense written when it happens — cash at the market, a payment that was not
+ * planned. It belongs to a category and to the person who paid; the category's fact of the month is what is typed
+ * into its cell without a record plus the records. Statements, when they come, will bring their lines here too.
+ */
+export const expenses = sqliteTable(
+	'expenses',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		/** the family's month it counts in, YYYY-MM */
+		month: text().notNull(),
+		/** the day it was paid, YYYY-MM-DD */
+		date: text().notNull(),
+		categoryId: integer()
+			.notNull()
+			.references(() => categories.id),
+		personId: integer()
+			.notNull()
+			.references(() => people.id),
+		amountExpr: text(),
+		/** agorot */
+		amount: integer().notNull(),
+		note: text(),
+		cash: integer({ mode: 'boolean' }).notNull().default(false),
+		createdAt: now()
+	},
+	(t) => [index('expenses_month').on(t.month), index('expenses_category').on(t.categoryId)]
 );
 
 /**

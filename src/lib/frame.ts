@@ -53,6 +53,8 @@ export interface Cell {
 	paid?: boolean;
 	/** switched off for this month: the plan is kept but not counted */
 	off?: boolean;
+	/** what the month counted of this cell when its plan was approved; absent — not approved, or made after that */
+	plan0?: number | null;
 }
 /** A part of a category's month under a tag: a person's plan and fact of it */
 export interface TagCell {
