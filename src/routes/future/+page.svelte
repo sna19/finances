@@ -11,6 +11,7 @@
 	import Repeat from '@lucide/svelte/icons/repeat';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
+	import { foldable } from '#lib/fold.js';
 	import { goalsTotal, planOf, type Goal, type GoalPlan, type GoalsTotal } from '#lib/goals.js';
 	import { addMonths, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
@@ -178,7 +179,7 @@
 {#snippet block(p: Person)}
 	{@const list = goalsOf(p.id)}
 	{@const tot = goalsTotal(list, now)}
-	<section class="person" style:--c={tint(p)} aria-label={p.name}>
+	<section class="person" style:--c={tint(p)} aria-label={p.name} use:foldable={`fut:p${p.id}`}>
 		<header>
 			<h2><span class="dot"></span>{p.name} <HelpIcon topic="future.monthly" /></h2>
 			<button class="pill" onclick={() => edit(null, p.id)}><Plus size={16} /> {t('future.add')}</button>
@@ -220,7 +221,7 @@
 {#if data}
 	<ViewSwitch people={data.people} />
 	{#if ui.view === 'all' && family.count}
-		<section class="card">
+		<section class="card" use:foldable={'fut:family'}>
 			<h2>{t('future.family')}</h2>
 			{@render totals(family)}
 		</section>

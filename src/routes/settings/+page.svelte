@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
+	import { foldable } from '#lib/fold.js';
 	import { colorOf, paletteKeys } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 	import { fmt, periodOf, type Period } from '#lib/money.js';
@@ -141,7 +142,7 @@
 <h1>{t('settings.title')}</h1>
 {#if problem}<p class="error" role="alert">{problem}</p>{/if}
 
-<section class="card langcard">
+<section class="card langcard" use:foldable={'set:lang'}>
 	<h2>{t('settings.lang')}</h2>
 	<div class="langs" role="radiogroup" aria-label={t('settings.lang')}>
 		<button role="radio" aria-checked={i18n.lang === 'ru'} class:on={i18n.lang === 'ru'} onclick={() => i18n.set('ru')}>Русский</button>
@@ -149,7 +150,7 @@
 	</div>
 </section>
 
-<section class="card">
+<section class="card" use:foldable={'set:period'}>
 	<h2>{t('settings.period')} <HelpIcon topic="settings.period" /></h2>
 	<div class="period">
 		<label>{t('period.day')}
@@ -167,7 +168,7 @@
 	<p class="muted">{t('period.now')} <b>{monthName(ui.now)}</b>: <span class="num">{dm(periodOf(ui.now, ui.period).from)} – {dm(periodOf(ui.now, ui.period).to)}</span></p>
 </section>
 
-<section class="card">
+<section class="card" use:foldable={'set:people'}>
 	<h2>{t('settings.people')} <HelpIcon topic="settings.people" /></h2>
 	{#each people as p (p.id)}
 		<div class="prow" style:--c={tint(p.color)}>
@@ -182,7 +183,7 @@
 	{/each}
 </section>
 
-<section class="card">
+<section class="card" use:foldable={'set:accounts'}>
 	<h2>{t('settings.accounts')} <HelpIcon topic="settings.accounts" /></h2>
 	<p class="muted">{t('settings.accounts.hint')}</p>
 	{#each people as p (p.id)}
@@ -218,7 +219,7 @@
 	{/if}
 </section>
 
-<section class="card">
+<section class="card" use:foldable={'set:import'}>
 	<h2>{t('import.title')} <HelpIcon topic="settings.import" /></h2>
 	<p class="muted">{t('import.lead')} {t('import.rule')}</p>
 	<div class="arow">

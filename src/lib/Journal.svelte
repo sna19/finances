@@ -3,6 +3,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
 	import HelpIcon from './help/HelpIcon.svelte';
+	import { foldable } from './fold.js';
 	import Money from './Money.svelte';
 	import type { Category } from './frame.js';
 	import type { Expense } from './month.js';
@@ -42,7 +43,7 @@
 	const dayName = (d: string) => new Intl.DateTimeFormat(i18n.locale, { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 </script>
 
-<section class="card" id="journal">
+<section class="card" id="journal" use:foldable={'cat:journal'}>
 	<header>
 		<h2>{t('journal.title')} <HelpIcon topic="journal.expense" /></h2>
 		{#if list.length}<b><Money value={total} /></b>{/if}

@@ -4,6 +4,7 @@
 	import Lock from '@lucide/svelte/icons/lock';
 	import LockOpen from '@lucide/svelte/icons/lock-open';
 	import HelpIcon from './help/HelpIcon.svelte';
+	import { foldable } from './fold.js';
 	import Money from './Money.svelte';
 	import { phaseOf, type MonthState, type Review, type ReviewRow } from './month.js';
 	import { i18n, monthName, t } from './i18n.svelte.js';
@@ -92,7 +93,7 @@
 	</label>
 {/snippet}
 
-<section class="card" data-phase={phase}>
+<section class="card" data-phase={phase} use:foldable={'cat:month'}>
 	<header>
 		<ol class="steps" aria-label={t('month.phase')}>
 			{#each steps as s, i (s)}
@@ -182,17 +183,20 @@
 	header {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
 		gap: 8px;
+	}
+	header > :global(:last-child) {
+		margin-inline-start: auto;
 	}
 	.steps {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px 14px;
+		gap: 4px 10px;
+		min-width: 0;
 		margin: 0;
 		padding: 0;
 		list-style: none;
-		font-size: 13px;
+		font-size: 12.5px;
 		color: var(--muted);
 	}
 	.steps li {

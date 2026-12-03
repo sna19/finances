@@ -12,6 +12,12 @@ export interface Category {
 	shared: boolean;
 	/** not the family's: the person it is for (whoever pays); null — as its group, or the one who pays; 0 — the one who pays, whatever its group says */
 	forPersonId?: number | null;
+	/** a term: the day (YYYY-MM-DD) something about it ends, what it is, the owner's note, a month's price after it */
+	termDate?: string | null;
+	termWhat?: string | null;
+	termNote?: string | null;
+	termAfterExpr?: string | null;
+	termAfter?: number | null;
 	/** paid once in so many months (1 — every month), counted from `anchor` (YYYY-MM) */
 	every: number;
 	anchor: string | null;

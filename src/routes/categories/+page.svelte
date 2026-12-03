@@ -7,7 +7,13 @@
 	import Archive from '@lucide/svelte/icons/archive';
 	import Users from '@lucide/svelte/icons/users';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
+	import Clock from '@lucide/svelte/icons/clock';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import ListChecks from '@lucide/svelte/icons/list-checks';
+	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import ChevronsDownUp from '@lucide/svelte/icons/chevrons-down-up';
+	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
+	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import User from '@lucide/svelte/icons/user';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
@@ -24,8 +30,12 @@
 	import MonthCard from '#lib/MonthCard.svelte';
 	import ExpenseSheet from '#lib/ExpenseSheet.svelte';
 	import Journal from '#lib/Journal.svelte';
+	import RichText from '#lib/RichText.svelte';
+	import { cleanRich } from '#lib/rich.js';
+	import { termState } from '#lib/term.js';
 	import { monthReview, planOf, type Expense, type MonthState } from '#lib/month.js';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
+	import { foldable } from '#lib/fold.js';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame, type TagCell } from '#lib/frame.js';
@@ -129,7 +139,18 @@
 		whomF = 'all';
 		stateF = null;
 		onlyTag = null;
+		if (onlyUsed) toggleUsed();
 	}
+	/** the filters' panel of the table's bar, and what is switched on — shown in the bar while the panel is shut */
+	let filterOpen = $state(false);
+	const activeChips = $derived.by(() => {
+		const out: { key: string; label: string; off: () => void }[] = [];
+		if (whomF !== 'all') out.push({ key: 'whom', label: whomF === 'family' ? t('filter.family') : whomF === 'personal' ? t('filter.personal') : `${t('filter.for')} ${person(whomF)?.name ?? ''}`, off: () => (whomF = 'all') });
+		if (stateF) out.push({ key: 'state', label: t(stateF === 'unpaid' ? 'filter.unpaid' : 'filter.over'), off: () => (stateF = null) });
+		if (onlyTag !== null) out.push({ key: 'tag', label: `#${tagName(onlyTag)}`, off: () => (onlyTag = null) });
+		if (onlyUsed) out.push({ key: 'used', label: t('frame.onlyUsed'), off: toggleUsed });
+		return out;
+	});
 	const shown = $derived(ui.view === 'all' ? tframes : tframes.filter((f) => f.personId === ui.view));
 	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, received: 0, charged: 0, settled: 0, future: 0 };
 	const balanceOf = (f: PersonFrame) => frameBalance(f, moneyOf(f.personId).income, moneyOf(f.personId).charged);
@@ -474,8 +495,15 @@
 	});
 	function showState(f: 'unpaid' | 'over') {
 		stateF = f;
-		document.querySelector('.filters')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		document.querySelector('.bothb, .blocks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
+	// ── a category's term: the day a discount or a contract ends, shown in red a month ahead (owner 3.12.2026) ──
+	const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	const termOf = (c: Category) => termState(c.termDate, ui.month, ui.period, ymd());
+	const terms = $derived((data?.categories ?? []).filter((c) => !c.archived && !c.isGroup && (termOf(c) === 'near' || termOf(c) === 'over')).sort((a, b) => a.termDate!.localeCompare(b.termDate!)));
+	const dayMonth = (d: string) => new Intl.DateTimeFormat(i18n.locale, { day: 'numeric', month: 'long', year: d.slice(0, 4) === ymd().slice(0, 4) ? undefined : 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+	const planSum = (catId: number) => (data?.cells ?? []).filter((c) => c.categoryId === catId).reduce((n, c) => n + planOf(c), 0);
+	const setTerm = (c: Category, patch: Record<string, unknown>) => change({ term: { date: c.termDate, what: c.termWhat, afterExpr: c.termAfterExpr, note: c.termNote, ...patch } });
 	// ── the month's journal: an expense written when it happens ───────────────────────────────────────────────
 	let expense = $state<Partial<Expense> | null>(null);
 	let journalOnly = $state<number | null>(null);
@@ -590,7 +618,7 @@
 {#snippet block(f: PersonFrame)}
 	{@const p = person(f.personId)}
 	{@const mine = data?.categories ?? []}
-	<section class="person" data-person={f.personId} style:--c={tint(p)} aria-label={p?.name}>
+	<section class="person" data-person={f.personId} style:--c={tint(p)} aria-label={p?.name} use:foldable={`cat:p${f.personId}`}>
 		<header>
 			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="frame.income" /></h2>
 		</header>
@@ -677,7 +705,7 @@
 <!-- who pays for what: for the family, for oneself, for the other — and the family's part group by group -->
 {#snippet whomCard()}
 	{@const other = whomAll.other !== 0}
-	<section class="card whom">
+	<section class="card whom" use:foldable={'cat:whom'}>
 		<header class="wh">
 			<h2><Users size={18} /> {t('whom.title')} <HelpIcon topic="categories.forwhom" /></h2>
 			<div class="seg small" role="radiogroup" aria-label={t('whom.title')}>
@@ -747,23 +775,92 @@
 	</section>
 {/snippet}
 
-<!-- what the table shows: whom it is for, its state in the month, a tag — the table's sums follow -->
-{#snippet filters()}
-	<div class="strip filters" role="group" aria-label={t('filter.label')}>
-		<span class="muted"><ListFilter size={15} /> <HelpIcon topic="categories.filter" size={15} /></span>
-		<button class:on={whomF === 'all'} aria-pressed={whomF === 'all'} onclick={() => (whomF = 'all')}>{t('filter.all')}</button>
-		<button class:on={whomF === 'family'} aria-pressed={whomF === 'family'} onclick={() => (whomF = 'family')}><Users size={13} /> {t('filter.family')}</button>
-		<button class:on={whomF === 'personal'} aria-pressed={whomF === 'personal'} onclick={() => (whomF = 'personal')}>{t('filter.personal')}</button>
-		{#each forPeople as p (p.id)}
-			<button class:on={whomF === p.id} aria-pressed={whomF === p.id} style:--c={tint(p)} onclick={() => (whomF = p.id)}><span class="dot"></span>{t('filter.for')} {p.name}</button>
-		{/each}
-		<span class="fsep" aria-hidden="true"></span>
-		<button class:on={stateF === 'unpaid'} aria-pressed={stateF === 'unpaid'} onclick={() => (stateF = stateF === 'unpaid' ? null : 'unpaid')}>{t('filter.unpaid')}</button>
-		<button class:on={stateF === 'over'} aria-pressed={stateF === 'over'} onclick={() => (stateF = stateF === 'over' ? null : 'over')}>{t('filter.over')}</button>
-		{#if onlyTag !== null}<button class="on" aria-pressed="true" onclick={() => (onlyTag = null)}>#{tagName(onlyTag)} <X size={13} /></button>{/if}
-		{#if filtering}<button class="reset" onclick={clearFilters}>{t('filter.reset')}</button>{/if}
+<!--
+	One bar for everything that works on the table (owner 3.12.2026: «все операции над таблицей — в то же место, где
+	кнопки быстрого перехода… и фильтры туда же, чтобы фильтровать, не возвращаясь»): the filters, picking, the order,
+	folding, the plan's source — and under them the groups to jump to. It stays at the top while the table is scrolled.
+-->
+{#snippet tablebar()}
+	{@const allShut = jumpGroups.length > 0 && jumpGroups.every((g) => closed.includes(String(g.id)))}
+	<div class="tbar">
+		{#if mode === 'pick'}
+			<div class="trow" role="toolbar" aria-label={t('cat.pick')}>
+				<span class="tcount">{t('cat.picked')}: <b>{picked.length}</b></span>
+				<button class="tbtn" disabled={!picked.length} onclick={() => markPicked(true)}><Users size={15} /> {t('whom.mark')}</button>
+				<button class="tbtn" disabled={!picked.length} onclick={() => markPicked(false)}>{t('whom.unmark')}</button>
+				<button class="tbtn del" disabled={!picked.length} onclick={removePicked}><Trash2 size={15} /> {t('cat.remove')}</button>
+				<button class="tbtn on" onclick={() => setMode('pick')}>{t('done')}</button>
+			</div>
+		{:else}
+			<div class="trow" role="toolbar" aria-label={t('tbar.label')}>
+				<button class="tbtn" class:on={filterOpen} class:has={activeChips.length > 0} aria-expanded={filterOpen} onclick={() => (filterOpen = !filterOpen)}><ListFilter size={16} /> {t('filter.title')}{#if activeChips.length}<i>{activeChips.length}</i>{/if}</button>
+				<span class="tsep" aria-hidden="true"></span>
+				<button class="tbtn" onclick={() => setMode('pick')}><ListChecks size={16} /> {t('cat.pick')}</button>
+				<button class="tbtn" class:on={mode === 'sort'} aria-pressed={mode === 'sort'} onclick={() => setMode('sort')}><ArrowUpDown size={16} /> {t('cat.sort')}</button>
+				{#if jumpGroups.length}<button class="tbtn" onclick={foldAll}>{#if allShut}<ChevronsUpDown size={16} /> {t('fold.open')}{:else}<ChevronsDownUp size={16} /> {t('fold.close')}{/if}</button>{/if}
+				{#if data?.planMonths.length && !planLocked}<button class="tbtn" onclick={() => ((takeFrom = data!.planMonths.find((m) => m < ui.month) ?? data!.planMonths[0]), (takeReplace = false), (taking = true))}><CopyPlus size={16} /> {t('frame.take')}</button>{/if}
+				<HelpIcon topic="categories.edit" size={16} />
+			</div>
+			{#if mode === 'sort'}<p class="thint">{t('cat.sort.hint')}</p>{/if}
+			{#if filterOpen}
+				<div class="fpanel">
+					<div class="fgroup">
+						<span class="flabel">{t('whom.label')} <HelpIcon topic="categories.filter" size={15} /></span>
+						<div class="fchips">
+							<button class:on={whomF === 'all'} aria-pressed={whomF === 'all'} onclick={() => (whomF = 'all')}>{t('filter.all')}</button>
+							<button class:on={whomF === 'family'} aria-pressed={whomF === 'family'} onclick={() => (whomF = 'family')}><Users size={13} /> {t('filter.family')}</button>
+							<button class:on={whomF === 'personal'} aria-pressed={whomF === 'personal'} onclick={() => (whomF = 'personal')}>{t('filter.personal')}</button>
+							{#each forPeople as p (p.id)}
+								<button class:on={whomF === p.id} aria-pressed={whomF === p.id} style:--c={tint(p)} onclick={() => (whomF = p.id)}><span class="dot"></span>{t('filter.for')} {p.name}</button>
+							{/each}
+						</div>
+					</div>
+					<div class="fgroup">
+						<span class="flabel">{t('filter.state')}</span>
+						<div class="fchips">
+							<button class:on={stateF === 'unpaid'} aria-pressed={stateF === 'unpaid'} onclick={() => (stateF = stateF === 'unpaid' ? null : 'unpaid')}>{t('filter.unpaid')}</button>
+							<button class:on={stateF === 'over'} aria-pressed={stateF === 'over'} onclick={() => (stateF = stateF === 'over' ? null : 'over')}>{t('filter.over')}</button>
+						</div>
+					</div>
+					<div class="fgroup">
+						<span class="flabel">{t('filter.show')}</span>
+						<div class="fchips">
+							<button class:on={onlyUsed} aria-pressed={onlyUsed} onclick={toggleUsed}>{t('frame.onlyUsed')}</button>
+							{#if notNowCount || showAll}<button class:on={showAll} aria-pressed={showAll} onclick={toggleAll}>{t('cat.all')}{#if notNowCount && !showAll}&nbsp;· {notNowCount}{/if}</button>{/if}
+						</div>
+					</div>
+					{#if usedTags.length}
+						<div class="fgroup">
+							<span class="flabel">{t('plan.tagsLabel')} <HelpIcon topic="categories.tags" size={15} /></span>
+							<div class="fchips">
+								{#each usedTags as tg (tg.id)}
+									{@const sm = tagSum(tg.id)}
+					<button class:on={onlyTag === tg.id} onclick={() => (onlyTag = onlyTag === tg.id ? null : tg.id)}>#{tg.name} {#if sm.fact}<Money value={sm.fact} cents="none" />{:else if sm.plan}<small>{t('frame.plan')}</small> <Money value={sm.plan} cents="none" />{/if}</button>
+								{/each}
+							</div>
+						</div>
+					{/if}
+					<div class="fend">
+						{#if activeChips.length}<button class="reset" onclick={clearFilters}>{t('filter.reset')}</button>{/if}
+						<button class="tbtn on" onclick={() => (filterOpen = false)}>{t('done')}</button>
+					</div>
+				</div>
+			{:else if activeChips.length}
+				<div class="factive">
+					{#each activeChips as a (a.key)}<button class="on" onclick={a.off}>{a.label} <X size={13} /></button>{/each}
+					<button class="reset" onclick={clearFilters}>{t('filter.reset')}</button>
+				</div>
+			{/if}
+		{/if}
+		{#if jumpGroups.length > 1}
+			<nav class="jump" aria-label={t('frame.jump')}>
+				<HelpIcon topic="frame.jump" size={16} />
+				{#each jumpGroups as g (g.id)}
+					<button onclick={() => jump(g.id)}>{g.name}</button>
+				{/each}
+			</nav>
+		{/if}
 	</div>
-	{#if filtering && !(tframes[0]?.groups ?? []).some((g) => g.rows.some((r) => !skip(r.cat)))}<p class="note nomatch">{t('filter.none')}</p>{/if}
 {/snippet}
 
 {#snippet lead(c: Category)}
@@ -785,6 +882,10 @@
 {#snippet marks(c: Category, personId: number | undefined)}
 	{#if manualOff(c.id)}<button class="ev offb" title={t('cat.off.on')} disabled={planLocked} onclick={() => switchOff(c.id)}>{t('cat.off')}</button>{/if}
 	{#each tagsOf(c) as tg (tg)}<button class="tg" onclick={() => (onlyTag = onlyTag === tg ? null : tg)}>#{tagName(tg)}</button>{/each}
+	{#if c.termDate}
+		{@const ts = termOf(c)}
+		<button class="ev term" class:red={ts !== 'far'} title="{c.termWhat ?? t('term.title')}: {dayMonth(c.termDate)}" onclick={() => (more = c)}><Clock size={11} />{c.termDate.slice(8)}.{c.termDate.slice(5, 7)}</button>
+	{/if}
 	{#if records(c.id, personId).length}<button class="tg rec" title={t('exp.count')} aria-label="{t('exp.count')}: {c.name}" onclick={() => showRecords(c.id)}><ReceiptText size={12} />{records(c.id, personId).length}</button>{/if}
 	{#if cellsOf(c.id, personId).length}
 		{@const done = isPaid(c.id, personId)}
@@ -821,7 +922,7 @@
 {/snippet}
 
 {#snippet both()}
-	<section class="person bothb" class:showplan={val === 'plan'} aria-label={t('view.all')}>
+	<section class="person bothb" class:showplan={val === 'plan'} aria-label={t('view.all')} use:foldable={'cat:both'}>
 		<header>
 			<h2>{t('view.all')} <HelpIcon topic="frame.family" /></h2>
 			<div class="seg small pf" role="radiogroup" aria-label={t('frame.plan')}>
@@ -926,32 +1027,28 @@
 
 {#if data}
 	<ViewSwitch people={data.people} />
+	{#if terms.length}
+		<section class="card terms" use:foldable={'cat:terms'}>
+			<h2><Clock size={18} /> {t('term.title.many')} <HelpIcon topic="categories.term" /></h2>
+			<ul>
+				{#each terms as c (c.id)}
+					{@const ts = termOf(c)}
+					<li>
+						<button class="trow" onclick={() => (more = c)}>
+							<span class="tdate">{dayMonth(c.termDate!)}{#if ts === 'over'} · {t('term.over')}{/if}</span>
+							<span class="tname"><bdi><b>{c.name}</b></bdi>{#if c.termWhat} — <bdi>{c.termWhat}</bdi>{/if}</span>
+							{#if c.termAfter != null}<span class="tprice">{t('term.after.short')} <Money value={c.termAfter} cents="auto" />{#if planSum(c.id)} · {t('term.now')} <Money value={planSum(c.id)} cents="auto" />{/if}</span>{/if}
+						</button>
+						{#if c.termNote}<div class="rich tnote" dir="auto">{@html cleanRich(c.termNote)}</div>{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
 	{#if data.categories.length}
 		<MonthCard state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
 	{/if}
 	{#if data.categories.length}
-		<div class="toolsrow">
-			<label class="used"><input type="checkbox" checked={onlyUsed} onchange={toggleUsed} /> {t('frame.onlyUsed')}</label>
-			{#if notNowCount || showAll}<button class="allbtn" class:on={showAll} aria-pressed={showAll} onclick={toggleAll}>{t('cat.all')}{#if notNowCount && !showAll}&nbsp;· {notNowCount}{/if}</button>{/if}
-			{#if data.planMonths.length && !planLocked}<button class="allbtn" onclick={() => ((takeFrom = data!.planMonths.find((m) => m < ui.month) ?? data!.planMonths[0]), (takeReplace = false), (taking = true))}>{t('frame.take')}</button>{/if}
-			<span class="modes">
-				<button class:on={mode === 'pick'} aria-pressed={mode === 'pick'} onclick={() => setMode('pick')}>{t('cat.pick')}</button>
-				<button class:on={mode === 'sort'} aria-pressed={mode === 'sort'} onclick={() => setMode('sort')}>{t('cat.sort')}</button>
-				<HelpIcon topic="categories.edit" size={16} />
-			</span>
-			{#if jumpGroups.length}<button class="foldall" onclick={foldAll}>{jumpGroups.every((g) => closed.includes(String(g.id))) ? t('fold.open') : t('fold.close')}</button>{/if}
-		</div>
-		{#if mode === 'pick'}
-			<div class="pickbar">
-				<span>{t('cat.picked')}: <b>{picked.length}</b></span>
-				<button disabled={!picked.length} onclick={() => markPicked(true)}><Users size={15} /> {t('whom.mark')}</button>
-				<button disabled={!picked.length} onclick={() => markPicked(false)}>{t('whom.unmark')}</button>
-				<button class="del" disabled={!picked.length} onclick={removePicked}><Trash2 size={15} /> {t('cat.remove')}</button>
-				<button onclick={() => setMode('pick')}>{t('cancel')}</button>
-			</div>
-		{:else if mode === 'sort'}
-			<p class="note sorthint">{t('cat.sort.hint')}</p>
-		{/if}
 		{#if dueLeft.length && !planLocked}
 			<div class="strip">
 				<span class="muted">{t('frame.due')} <HelpIcon topic="categories.due" size={15} /></span>
@@ -960,25 +1057,9 @@
 				{/each}
 			</div>
 		{/if}
-		{#if usedTags.length}
-			<div class="strip">
-				<HelpIcon topic="categories.tags" size={15} />
-				{#each usedTags as tg (tg.id)}
-					{@const sm = tagSum(tg.id)}
-					<button class:on={onlyTag === tg.id} onclick={() => (onlyTag = onlyTag === tg.id ? null : tg.id)}>#{tg.name} {#if sm.fact}<Money value={sm.fact} cents="none" />{:else if sm.plan}<small>{t('frame.plan')}</small> <Money value={sm.plan} cents="none" />{/if}</button>
-				{/each}
-			</div>
-		{/if}
-		{#if jumpGroups.length > 1}
-			<nav class="jump" aria-label={t('frame.jump')}>
-				<HelpIcon topic="frame.jump" size={16} />
-				{#each jumpGroups as g (g.id)}
-					<button onclick={() => jump(g.id)}>{g.name}</button>
-				{/each}
-			</nav>
-		{/if}
+		{@render tablebar()}
 	{/if}
-	<section class="card inc">
+	<section class="card inc" use:foldable={'cat:inc'}>
 		<header>
 			<h2>{t('frame.incomes')} <HelpIcon topic="frame.incomes" /></h2>
 			<b><Money value={shownPeople.reduce((n, p) => n + incomesOf(p.id).reduce((k, l) => k + (l.amount ?? 0), 0), 0)} /></b>
@@ -998,7 +1079,7 @@
 		{/each}
 	</section>
 	{#if ui.view === 'all'}
-		<section class="card">
+		<section class="card" use:foldable={'cat:family'}>
 			<h2>{t('frame.family')}</h2>
 			{@render money(family, false, (data?.money ?? []).reduce((s, m) => s + m.future, 0))}
 		</section>
@@ -1007,7 +1088,7 @@
 	{#if ui.view === 'all' && settlement && anyShared}
 		{@const st = settlement}
 		{@const [a, b] = data.people}
-		<section class="card">
+		<section class="card" use:foldable={'cat:settle'}>
 			<h2><Users size={18} /> {t('shared.title')} <HelpIcon topic="shared.settle" /></h2>
 				<dl class="sum">
 					<div><dt>{t('shared.total')}</dt><dd class="num">{fmt(st.total, i18n.locale)}</dd></div>
@@ -1041,7 +1122,7 @@
 				{/if}
 		</section>
 	{/if}
-	{#if data.categories.length}{@render filters()}{/if}
+	{#if filtering && !(tframes[0]?.groups ?? []).some((g) => g.rows.some((r) => !skip(r.cat)))}<p class="note nomatch">{t('filter.none')}</p>{/if}
 	{#if ui.view === 'all' && frames.length > 1}
 		{@render both()}
 	{:else}
@@ -1107,6 +1188,17 @@
 		<label class="lbl" for="ccomment">{t('comment.title')}</label>
 		<textarea id="ccomment" rows="2" maxlength="2000" placeholder={t('cat.comment.ph')} value={comments.map[catKey(c.id)] ?? ''} onchange={(e) => saveComment(catKey(c.id), e.currentTarget.value)}></textarea>
 		{#if !c.isGroup}
+			<span class="lbl">{t('term.title')} <HelpIcon topic="categories.term" size={15} /></span>
+			<div class="termrow">
+				<input type="date" aria-label={t('term.date')} value={c.termDate ?? ''} onchange={(e) => setTerm(c, { date: e.currentTarget.value })} />
+				<input aria-label={t('term.what')} placeholder={t('term.what.ph')} maxlength="120" autocomplete="off" value={c.termWhat ?? ''} disabled={!c.termDate} onchange={(e) => setTerm(c, { what: e.currentTarget.value })} />
+			</div>
+			{#if c.termDate}
+				<label class="lbl" for="tafter">{t('term.after')}</label>
+				<input id="tafter" class="num" inputmode="decimal" autocomplete="off" placeholder="—" value={c.termAfterExpr ?? ''} onchange={(e) => setTerm(c, { afterExpr: e.currentTarget.value })} />
+				<RichText label={t('term.note')} placeholder={t('term.note.ph')} value={c.termNote} onChange={(html) => setTerm(c, { note: html })} />
+				<button class="pill" onclick={() => change({ term: null })}>{t('term.clear')}</button>
+			{/if}
 			<button class="pill" onclick={() => (openParts.includes(c.id) || toggleParts(c.id), (more = null))}>{t('cat.tagsplit')}</button>
 			<label class="lbl" for="ctags">{t('plan.tagsLabel')}</label>
 			<input id="ctags" list="cattags" autocomplete="off" placeholder={t('plan.tagAdd')} value={tagsOf(c).map(tagName).join(' ')} onchange={(e) => change({ tags: e.currentTarget.value.split(/[\s,]+/).map((x) => x.replace(/^#/, '')).filter(Boolean) })} />
@@ -1271,21 +1363,6 @@
 		font-size: 13px;
 		cursor: pointer;
 	}
-	.filters {
-		margin: 4px 0 8px;
-	}
-	.fsep {
-		width: 1px;
-		height: 20px;
-		margin-inline: 2px;
-		background: var(--line);
-	}
-	.strip button.reset {
-		border-color: transparent;
-		background: none;
-		color: var(--muted);
-		text-decoration: underline;
-	}
 	.nomatch {
 		margin: 0 0 10px;
 	}
@@ -1342,59 +1419,6 @@
 		font-size: 11px;
 		white-space: nowrap;
 	}
-	.toolsrow {
-		flex-wrap: wrap;
-	}
-	.modes {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		margin-inline-start: auto;
-	}
-	.allbtn,
-	.modes button,
-	.pickbar button {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 32px;
-		padding: 0 12px;
-		border: 1px solid var(--line);
-		border-radius: 999px;
-		background: var(--surface);
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.allbtn.on,
-	.modes button.on {
-		border-color: var(--text);
-		background: var(--text);
-		color: var(--bg);
-		font-weight: 600;
-	}
-	.pickbar {
-		position: sticky;
-		top: 0;
-		z-index: 6;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		margin: 0 -12px 8px;
-		padding: 8px 12px;
-		background: var(--bg);
-	}
-	.pickbar span {
-		flex: 1;
-	}
-	.pickbar .del {
-		border-color: var(--down);
-		color: var(--down);
-		font-weight: 600;
-	}
-	.pickbar button:disabled {
-		opacity: 0.4;
-	}
 	/* the plan of a cell changed after its approval: a small corner at the foot of the number */
 	.pcw {
 		position: relative;
@@ -1441,11 +1465,84 @@
 		box-shadow: 0 6px 18px rgb(0 0 0 / 0.28);
 		cursor: pointer;
 	}
+	/* the terms that are near or have passed: first on the screen, in red */
+	.terms {
+		max-width: 600px;
+		box-sizing: border-box;
+		border-inline-start: 4px solid var(--down);
+	}
+	.terms h2 {
+		color: var(--down);
+	}
+	.terms ul {
+		margin: 6px 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.terms li + li {
+		margin-top: 6px;
+		padding-top: 6px;
+		border-top: 1px solid var(--line);
+	}
+	.trow {
+		display: grid;
+		gap: 2px;
+		width: 100%;
+		padding: 2px 0;
+		border: none;
+		background: none;
+		color: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.tdate {
+		font-size: 13px;
+		font-weight: 700;
+		color: var(--down);
+	}
+	.tprice {
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.tnote {
+		margin-top: 4px;
+		padding: 6px 10px;
+		border-radius: 8px;
+		background: var(--bg);
+		font-size: 14px;
+		overflow-wrap: anywhere;
+	}
+	.ev.term {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		border: none;
+		cursor: pointer;
+	}
+	.ev.term.red {
+		background: var(--down);
+		color: #fff;
+	}
+	.termrow {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 8px;
+	}
+	.termrow input,
+	#ctags,
+	#tafter {
+		box-sizing: border-box;
+		min-width: 0;
+		min-height: 42px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		color: inherit;
+		font-size: 16px;
+	}
 	.fabroom {
 		height: 76px;
-	}
-	.sorthint {
-		margin: 0 0 8px;
 	}
 	/* the handle a category or a group is dragged by: a finger on it does not scroll the page */
 	.grip {
@@ -1617,13 +1714,160 @@
 		flex: 1;
 		min-width: 0;
 	}
-	.toolsrow {
+	/* the groups' names in one row that stays at the top: a tap leads to the group and opens it */
+	/* one bar for the table: it stays at the top of the screen while the table is scrolled */
+	.tbar {
+		position: sticky;
+		top: 0;
+		z-index: 6;
+		display: grid;
+		gap: 6px;
+		margin: 0 -12px 12px;
+		padding: 8px 12px;
+		border-bottom: 1px solid var(--line);
+		background: var(--bg);
+	}
+	.trow,
+	.jump {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
+		gap: 6px;
+		min-width: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.trow::-webkit-scrollbar,
+	.jump::-webkit-scrollbar {
+		display: none;
+	}
+	/* the tools are buttons with a sign; the groups under them are plain pills */
+	.tbtn {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 34px;
+		padding: 0 11px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--surface);
+		font-size: 13px;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.tbtn.on {
+		border-color: var(--text);
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 600;
+	}
+	.tbtn.has {
+		border-color: var(--text);
+	}
+	.tbtn i {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 18px;
+		height: 18px;
+		border-radius: 9px;
+		background: var(--text);
+		color: var(--bg);
+		font-size: 11px;
+		font-style: normal;
+		font-weight: 700;
+	}
+	.tbtn.on i {
+		background: var(--bg);
+		color: var(--text);
+	}
+	.tbtn:disabled {
+		opacity: 0.4;
+	}
+	.tbtn.del {
+		border-color: var(--down);
+		color: var(--down);
+		font-weight: 600;
+	}
+	.tsep {
+		flex: none;
+		width: 1px;
+		height: 20px;
+		background: var(--line);
+	}
+	.tcount {
+		flex: none;
+		padding-inline-end: 4px;
+		font-size: 13px;
+	}
+	.thint {
+		margin: 0;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.fpanel {
+		display: grid;
+		gap: 10px;
+		max-width: 600px;
+		max-height: 60dvh;
+		box-sizing: border-box;
+		padding: 10px 12px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--surface);
+		overflow-y: auto;
+	}
+	.fgroup {
+		display: grid;
+		grid-template-columns: 96px minmax(0, 1fr);
+		align-items: start;
 		gap: 8px;
 	}
-	.foldall {
+	.flabel {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 32px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.fchips,
+	.factive {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.fchips button,
+	.factive button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--bg);
+		font-size: 13px;
+		cursor: pointer;
+	}
+	.fchips button.on,
+	.factive button.on {
+		border-color: var(--text);
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 600;
+	}
+	.fchips small {
+		opacity: 0.7;
+	}
+	.fend {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 12px;
+	}
+	.tbar .reset {
 		min-height: 32px;
 		padding: 0 4px;
 		border: none;
@@ -1633,19 +1877,14 @@
 		text-decoration: underline;
 		cursor: pointer;
 	}
-	/* the groups' names in one row that stays at the top: a tap leads to the group and opens it */
-	.jump {
-		position: sticky;
-		top: 0;
-		z-index: 5;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin: 0 -12px 12px;
-		padding: 8px 12px;
-		overflow-x: auto;
-		background: var(--bg);
-		scrollbar-width: none;
+	@media (max-width: 520px) {
+		.fgroup {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 2px;
+		}
+		.flabel {
+			min-height: 0;
+		}
 	}
 	.jump button {
 		flex: none;
@@ -2207,14 +2446,6 @@
 			padding-inline-start: 8px;
 			font-weight: 600;
 		}
-	}
-	.used {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		margin: 0 0 10px;
-		font-size: 13px;
-		color: var(--muted);
 	}
 	.error {
 		padding: 8px 12px;

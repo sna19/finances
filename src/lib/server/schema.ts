@@ -95,6 +95,16 @@ export const categories = sqliteTable(
 		 * makes the answers to «для кого»: the family, me, the other, whoever pays.
 		 */
 		forPersonId: integer(),
+		/**
+		 * A term of the category (3.12.2026): the day something about it ends — a discount, a trial, a contract — said
+		 * in a few words, with the owner's own note (rich text, a few safe tags) and, when known, what a month of it
+		 * costs after that day. The app shows it in red a month ahead, and plans the months after it at the new price.
+		 */
+		termDate: text(),
+		termWhat: text(),
+		termNote: text(),
+		termAfterExpr: text(),
+		termAfter: integer(),
 		/** how often it is paid, in months: 1 — every month; 2, 3, 4, 6, 12 — once in so many, counted from `anchor` */
 		every: integer().notNull().default(1),
 		/** YYYY-MM: a month in which it is paid */

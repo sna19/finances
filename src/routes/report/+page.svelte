@@ -4,6 +4,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
+	import { foldable } from '#lib/fold.js';
 	import Money from '#lib/Money.svelte';
 	import { addMonths } from '#lib/money.js';
 	import type { Category } from '#lib/frame.js';
@@ -137,7 +138,7 @@
 
 {#snippet table(r: PersonReport, i: number)}
 	{@const p = person(r.personId)}
-	<section class="person" style:--c={tint(p)} aria-label={p?.name}>
+	<section class="person" style:--c={tint(p)} aria-label={p?.name} use:foldable={`rep:p${p?.id ?? 0}`}>
 		<h2>{#if p}<span class="dot"></span>{/if}{p?.name ?? t('report.together')}</h2>
 		{#if !r.rows.length}
 			<p class="note">{t('report.empty')}</p>
@@ -215,7 +216,7 @@
 		<p class="note card">{t('report.empty')}</p>
 	{:else}
 		{#if ui.view === 'all' && reports.filter((r) => r.rows.length).length > 1}
-			<section class="person family" aria-label={t('report.family')}>
+			<section class="person family" aria-label={t('report.family')} use:foldable={'rep:family'}>
 				<h2>{t('report.family')}</h2>
 				<div class="wrap" bind:this={wraps[reports.length]}>
 					<table>
@@ -236,7 +237,7 @@
 		{/if}
 		{#if data.tagCells.length}
 			{@const people = data.people.filter((p) => ui.view === 'all' || p.id === ui.view)}
-			<section class="person tagsec" aria-label={t('report.tags')}>
+			<section class="person tagsec" aria-label={t('report.tags')} use:foldable={'rep:tags'}>
 				<h2>{t('report.tags')} <HelpIcon topic="report.tags" /></h2>
 				<p class="note">{t('report.tags.fact')}</p>
 				<div class="spans">

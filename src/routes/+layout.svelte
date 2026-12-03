@@ -88,6 +88,56 @@
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
+	/* a section folded to its heading (lib/fold.ts): the arrow at the heading's start, the rest out of sight */
+	:global(.foldbtn) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		width: 26px;
+		height: 26px;
+		margin-inline: -4px 2px;
+		padding: 0;
+		border: none;
+		border-radius: 6px;
+		background: none;
+		color: var(--muted);
+		vertical-align: middle;
+		cursor: pointer;
+	}
+	:global(.foldbtn svg) {
+		transition: transform 0.15s;
+	}
+	:global([data-folded] > :first-child .foldbtn svg) {
+		transform: rotate(-90deg);
+	}
+	:global([dir='rtl'] [data-folded] > :first-child .foldbtn svg) {
+		transform: rotate(90deg);
+	}
+	:global([data-folded] > :not(:first-child)) {
+		display: none !important;
+	}
+	:global([data-folded] > :first-child) {
+		margin-bottom: 0;
+	}
+	/* a folded heading keeps its name and its sum; a switch of what the section shows goes with the section */
+	:global([data-folded] > header .seg) {
+		display: none !important;
+	}
+	/* a note with a little formatting (lib/rich.ts) */
+	:global(.rich mark) {
+		padding: 0 2px;
+		border-radius: 3px;
+		background: #ffe66d;
+		color: #1d1c16;
+	}
+	:global(.rich ul, .rich ol) {
+		margin: 4px 0;
+		padding-inline-start: 22px;
+	}
+	:global(.rich p) {
+		margin: 0;
+	}
 	:global(.up) {
 		color: var(--up);
 	}

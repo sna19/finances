@@ -9,6 +9,7 @@
 	import Money from '#lib/Money.svelte';
 	import LineRow from '#lib/LineRow.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
+	import { foldable } from '#lib/fold.js';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -215,7 +216,7 @@
 
 <!-- A · the ledger: every line in two columns, the section's total in its heading -->
 {#snippet ledger(b: PersonBalance)}
-	<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name}>
+	<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name} use:foldable={`bal:p${b.personId}`}>
 		{@render personHead(b)}
 		{@render tiles(b)}
 		{#each b.sections.filter((x) => x.rows.length) as sec (sec.section)}
@@ -236,7 +237,7 @@
 <!-- B · sections: the totals first, each one's lines by a tap -->
 {#snippet cards(b: PersonBalance)}
 	{@const top = biggest(b)}
-	<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name}>
+	<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name} use:foldable={`bal:p${b.personId}`}>
 		{@render personHead(b)}
 		<ul class="flow">
 			{#each FLOW.map((x) => sectionOf(b, x)).filter((x) => x.rows.length) as sec (sec.section)}
@@ -303,7 +304,7 @@
 		{@const sec = matrixOpen}
 		<div class="blocks" class:two={balances.length > 1}>
 			{#each balances as b (b.personId)}
-				<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name}>
+				<section class="person calm" style:--c={tint(person(b.personId))} aria-label={person(b.personId)?.name} use:foldable={`bal:p${b.personId}`}>
 					<header class="ph">
 						<h2><span class="dot"></span><span class="pname">{person(b.personId)?.name}</span> <small class="secname">{t(`sec.${sec}` as Key)}</small></h2>
 						<span class="bal"><b><Money value={sectionOf(b, sec).total} /></b></span>
@@ -327,7 +328,7 @@
 
 {#snippet block(b: PersonBalance)}
 	{@const p = person(b.personId)}
-	<section class="person" style:--c={tint(p)} aria-label={p?.name}>
+	<section class="person" style:--c={tint(p)} aria-label={p?.name} use:foldable={`bal:p${p?.id ?? 0}`}>
 		<header>
 			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="balance.sections" /></h2>
 			<b class="num {sign(b.balance)}">{fmt(b.balance, i18n.locale, { sign: true })}</b>
@@ -401,7 +402,7 @@
 		</div>
 		{#if layout === 'classic'}
 			{#if view === 'all'}
-				<section class="card family">
+				<section class="card family" use:foldable={'bal:family'}>
 					<h2>{t('sum.family')} <HelpIcon topic="balance.family" /></h2>
 					{@render summary(family)}
 					{#if family.inside}<p class="muted small">{t('sum.inside')}: <span class="num">{fmt(family.inside, i18n.locale)}</span></p>{/if}
@@ -414,7 +415,7 @@
 			{@render matrix()}
 		{:else}
 			{#if view === 'all'}
-				<section class="card calm">
+				<section class="card calm" use:foldable={'bal:family'}>
 					<header class="ph">
 						<h2>{t('sum.family')} <HelpIcon topic="balance.family" /></h2>
 						<span class="bal"><small>{t('sum.balance')}</small><b><Money value={family.balance} sign tone /></b></span>

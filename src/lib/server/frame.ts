@@ -3,7 +3,9 @@ import { personBalance } from '../balance.js';
 import { dueIn, EVERY, STARTER, type Category, type Cell, type TagCell } from '../frame.js';
 import { cleanTag } from '../tags.js';
 import { evalAmount, isMonth } from '../money.js';
-import { InputError, listPeople, monthLines } from './budget.js';
+import { getPeriod, InputError, listPeople, monthLines } from './budget.js';
+import { cleanRich } from '../rich.js';
+import { spread, termApplies } from '../term.js';
 import { goalsTotal, nextDue } from '../goals.js';
 import { DEFAULT_SPLIT, isSplit, type Split } from '../shared.js';
 import { listGoals } from './goals.js';
@@ -14,7 +16,7 @@ import { monthState, prevNote } from './months.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
-const CAT = `select id, parent_id as parentId, is_group as isGroup, name, shared, for_person_id as forPersonId, every, anchor, sort_order as sortOrder, archived_at as archivedAt from categories`;
+const CAT = `select id, parent_id as parentId, is_group as isGroup, name, shared, for_person_id as forPersonId, term_date as termDate, term_what as termWhat, term_note as termNote, term_after_expr as termAfterExpr, term_after as termAfter, every, anchor, sort_order as sortOrder, archived_at as archivedAt from categories`;
 type Raw = Omit<Category, 'isGroup' | 'archived' | 'shared'> & { isGroup: number; shared: number; archivedAt: string | null };
 const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGroup, shared: !!r.shared, archived: archivedAt !== null });
 
@@ -156,6 +158,13 @@ export function copyPlan(db: Database.Database, month: string, personId?: number
 			rows.push({ id: c.id, ...r });
 		}
 	}
+	// a term with a price after it: from the month its day falls in, the plan is the new price — in the shares it had
+	const period = getPeriod(db);
+	for (const c of listCategories(db).filter((x) => x.termAfter != null && termApplies(x.termDate, month, period))) {
+		const mine = rows.filter((r) => r.id === c.id);
+		if (!mine.length || mine.reduce((k, r) => k + r.plan, 0) === c.termAfter) continue;
+		spread(c.termAfter!, mine.map((r) => r.plan)).forEach((v, k) => ((mine[k].plan = v), (mine[k].planExpr = String(v / 100))));
+	}
 	let n = 0;
 	db.transaction(() => {
 		// what was switched off stays switched off, with its sum, until it is switched on
@@ -202,6 +211,19 @@ export function saveCategory(db: Database.Database, b: Record<string, unknown>):
 		}
 	}
 	if (b.shared !== undefined) db.prepare('update categories set shared = ?, for_person_id = case when ? then null else for_person_id end where id = ?').run(b.shared ? 1 : 0, b.shared ? 1 : 0, c.id);
+	// a term: the day something about it ends, in a few words, with a note and the price after it; null takes it off
+	if (b.term !== undefined) {
+		const tm = b.term as Record<string, unknown> | null;
+		if (!tm || !tm.date) db.prepare('update categories set term_date = null, term_what = null, term_note = null, term_after_expr = null, term_after = null where id = ?').run(c.id);
+		else {
+			if (c.isGroup) throw new InputError('Срок ставится у категории, не у группы');
+			if (typeof tm.date !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(tm.date)) throw new InputError('Срок — день: год, месяц, число');
+			const text = String(tm.afterExpr ?? '').trim().slice(0, 200);
+			const after = evalAmount(text);
+			if (text && after === null) throw new InputError('Цена после срока — число или сумма чисел');
+			db.prepare('update categories set term_date = ?, term_what = ?, term_note = ?, term_after_expr = ?, term_after = ? where id = ?').run(tm.date, String(tm.what ?? '').trim().slice(0, 120) || null, cleanRich(tm.note), text || null, after, c.id);
+		}
+	}
 	// whom it is for: the family, one of the people, or — nothing said — whoever pays
 	if (b.forWhom !== undefined) {
 		if (b.forWhom === 'family') db.prepare('update categories set shared = 1, for_person_id = null where id = ?').run(c.id);
