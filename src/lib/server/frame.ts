@@ -13,6 +13,8 @@ import { moveCellComments } from './comments.js';
 import { dropTags, listTags, setTags, tagId, tagsOf } from './tags.js';
 import { entriesSum, listExpenses } from './expenses.js';
 import { monthState, prevNote } from './months.js';
+import { listTemplates } from './templates.js';
+import { isTemplate } from '../template.js';
 
 /** Stage 2 on the server: the family's categories and each person's plan and fact in them by month. */
 
@@ -42,11 +44,11 @@ export function getFrame(db: Database.Database, month: string) {
 		const settled = lines.filter((l) => l.personId === p.id && l.transferTo !== null && l.settles).reduce((s, l) => s + (l.amount ?? 0), 0);
 		return { personId: p.id, income: b.income, received: b.received, charged: b.spent - b.passed, settled, future };
 	});
-	const source = (db.prepare('select max(month) as m from category_months where month < ? and plan is not null').get(month) as { m: string | null }).m;
+	const source = (db.prepare('select max(month) as m from category_months where month < ? and cast(substr(month, 1, 4) as integer) >= 1000 and plan is not null').get(month) as { m: string | null }).m;
 	const sourceNext = (db.prepare('select min(month) as m from category_months where month > ? and plan is not null').get(month) as { m: string | null }).m;
 	// 3.12.2026, the planner folded into the categories: the tags on them, and the future expenses due this month
 	const due = goals.filter((g) => !g.done && nextDue(g, month) === month).map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId, categoryId: g.categoryId ?? null }));
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income'), state: monthState(db, month), prevNote: prevNote(db, month), expenses: listExpenses(db, month) };
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? and cast(substr(month, 1, 4) as integer) >= 1000 order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income'), state: monthState(db, month), prevNote: isTemplate(month) ? null : prevNote(db, month), expenses: listExpenses(db, month), templates: listTemplates(db) };
 }
 
 /** How the family's shared expenses are split between the two; in halves until they say otherwise */
@@ -150,7 +152,7 @@ export function copyPlan(db: Database.Database, month: string, personId?: number
 	// what is paid once in several months: only in a month it falls in, from the last time each person planned it
 	// from a later month there is no «last time» behind: what that month itself holds is taken
 	const earlier = db.prepare(`select person_id as pid, plan_expr as planExpr, plan from category_months where category_id = ? and month ${src > month ? '= ?' : '< ?'} and plan is not null ${personId ? 'and person_id = ?' : ''} order by month desc`);
-	for (const c of listCategories(db).filter((x) => !x.archived && !x.isGroup && x.every > 1 && dueIn(x, month))) {
+	for (const c of listCategories(db).filter((x) => !x.archived && !x.isGroup && x.every > 1 && (isTemplate(month) || dueIn(x, month)))) {
 		const seen = new Set<number>();
 		for (const r of earlier.all(...(personId ? [c.id, src > month ? src : month, personId] : [c.id, src > month ? src : month])) as { pid: number; planExpr: string | null; plan: number }[]) {
 			if (seen.has(r.pid)) continue;

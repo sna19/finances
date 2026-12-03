@@ -164,6 +164,17 @@ export const monthStates = sqliteTable('month_states', {
 });
 
 /**
+ * Named benchmarks (3.12.2026): a plan kept under a name, to take a month's plan from and to weigh the months of
+ * the year against. Its numbers stand in `category_months` under `key` — a month no calendar has (lib/template.ts).
+ */
+export const templates = sqliteTable('templates', {
+	id: integer().primaryKey({ autoIncrement: true }),
+	key: text().notNull().unique(),
+	name: text().notNull(),
+	createdAt: now()
+});
+
+/**
  * The month's journal (2.12.2026): an expense written when it happens — cash at the market, a payment that was not
  * planned. It belongs to a category and to the person who paid; the category's fact of the month is what is typed
  * into its cell without a record plus the records. Statements, when they come, will bring their lines here too.

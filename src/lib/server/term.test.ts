@@ -57,3 +57,48 @@ describe('a category\'s term', () => {
 		expect(listCategories(db).find((c) => c.id === books)).toMatchObject({ termDate: null, termAfter: null, termNote: null });
 	});
 });
+
+import { isTemplate, loadLevel, templateLoad } from '../template.js';
+import { deleteTemplate, listTemplates, renameTemplate, saveTemplate } from './templates.js';
+import { getReport } from './report.js';
+
+describe('named benchmarks', () => {
+	it('a benchmark is a month of its own: made of a month\'s plan, planned from, kept out of the real months', () => {
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		const food = saveCategory(db, { name: 'Еда' });
+		const ins = saveCategory(db, { name: 'Страховка' });
+		saveCategory(db, { id: ins, every: 12, anchor: '2026-02' });
+		setCell(db, { month: '2026-11', categoryId: food, personId: a.id, planExpr: '1000', factExpr: '900' });
+		setCell(db, { month: '2026-11', categoryId: food, personId: b.id, planExpr: '500' });
+		const key = saveTemplate(db, '  Обычный месяц ', '2026-11');
+		expect(isTemplate(key)).toBe(true);
+		expect(listTemplates(db)).toEqual([{ key, name: 'Обычный месяц' }]);
+		// the plan came, the fact did not
+		expect(getFrame(db, key).cells.map((c) => [c.categoryId, c.personId, c.plan, c.fact])).toEqual([[food, a.id, 100000, null], [food, b.id, 50000, null]]);
+		// it is edited as any month, and holds what is paid once a year too
+		setCell(db, { month: key, categoryId: food, personId: a.id, planExpr: '1200' });
+		setCell(db, { month: key, categoryId: ins, personId: a.id, planExpr: '2400' });
+		// a month planned from it: the monthly categories always, the yearly one only in its month
+		copyPlan(db, '2027-01', undefined, key);
+		expect(getFrame(db, '2027-01').cells.map((c) => [c.categoryId, c.personId, c.plan])).toEqual([[food, a.id, 120000], [food, b.id, 50000]]);
+		copyPlan(db, '2027-02', undefined, key);
+		expect(getFrame(db, '2027-02').cells.map((c) => [c.categoryId, c.plan])).toEqual([[food, 120000], [food, 50000], [ins, 240000]]);
+		// real months do not see it: not as a source by default, not in the list of months, not in the report
+		const f = getFrame(db, '2026-12');
+		expect([f.source, f.planMonths.includes(key), f.templates.length]).toEqual(['2026-11', false, 1]);
+		expect(getReport(db).cells.some((c) => c.month === key)).toBe(false);
+		// what an ordinary month costs by it, month by month
+		const t = getFrame(db, key);
+		expect([templateLoad(t.categories, t.cells, '2027-01', [a.id, b.id]), templateLoad(t.categories, t.cells, '2027-02', [a.id, b.id]), templateLoad(t.categories, t.cells, '2027-02', [b.id])]).toEqual([170000, 410000, 50000]);
+		expect([loadLevel(0, 1000, 0), loadLevel(100, 1000, 0), loadLevel(300, 1000, 0), loadLevel(900, 1000, 0), loadLevel(50, 0, 100)].map((x) => Math.round(x * 100) / 100)).toEqual([0, 0.25, 0.75, 1, 0.5]);
+		renameTemplate(db, key, 'Экономный');
+		expect(listTemplates(db)[0].name).toBe('Экономный');
+		expect(() => renameTemplate(db, '2026-11', 'x')).toThrow(InputError);
+		expect(() => saveTemplate(db, ' ')).toThrow(InputError);
+		deleteTemplate(db, key);
+		expect(listTemplates(db)).toEqual([]);
+		expect(getFrame(db, key).cells).toEqual([]);
+		expect(saveTemplate(db, 'Пустой')).not.toBe(key);
+	});
+});

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -9,6 +9,7 @@
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Clock from '@lucide/svelte/icons/clock';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
 	import ChevronsDownUp from '@lucide/svelte/icons/chevrons-down-up';
@@ -33,6 +34,7 @@
 	import RichText from '#lib/RichText.svelte';
 	import { cleanRich } from '#lib/rich.js';
 	import { termState } from '#lib/term.js';
+	import { isTemplate, type Template } from '#lib/template.js';
 	import { monthReview, planOf, type Expense, type MonthState } from '#lib/month.js';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { foldable } from '#lib/fold.js';
@@ -72,6 +74,7 @@
 		state: MonthState;
 		prevNote: { month: string; note: string } | null;
 		expenses: Expense[];
+		templates: Template[];
 	}
 	let data = $state<Data | null>(null);
 	let problem = $state<string | null>(null);
@@ -164,7 +167,7 @@
 	);
 	const person = (id: number) => data?.people.find((p) => p.id === id);
 	// paid once in several months: outside its months the row is switched off — dimmed, with the month it comes next
-	const off = (c: Category) => !dueIn(c, ui.month);
+	const off = (c: Category) => !isTemplate(ui.month) && !dueIn(c, ui.month);
 	/** switched off by hand for this month: the sum stays, the month does not count it (for the one shown, or for both) */
 	const planned = (catId: number) => (data?.cells ?? []).filter((c) => c.categoryId === catId && c.plan && (ui.view === 'all' || c.personId === ui.view));
 	const manualOff = (catId: number) => planned(catId).length > 0 && planned(catId).every((c) => c.off);
@@ -537,6 +540,57 @@
 	const changedPlan = (c: Cell | null | undefined) => approved && (c ? planOf(c) : 0) !== (c?.plan0 ?? 0);
 	const wasHint = (c: Cell | null | undefined) => (changedPlan(c) ? `${t('month.was')}: ${fmt(c?.plan0 ?? 0, i18n.locale)}` : undefined);
 
+	/**
+	 * Named benchmarks (owner 3.12.2026): a plan kept under a name. One is opened on this very screen as a month of
+	 * its own — the tree, the columns, «для кого», the filters all work on it — with what belongs to a real month
+	 * only (the fact, the journal, the phases, the incomes) put away. The month it was opened from is come back to.
+	 */
+	let tplBack = $state<string | null>(null);
+	let tplSheet = $state(false);
+	let tplName = $state('');
+	let barH = $state(0);
+	const tplMode = $derived(isTemplate(ui.month));
+	const tplNow = $derived(data?.templates.find((x) => x.key === ui.month));
+	const sourceName = (m: string) => data?.templates.find((x) => x.key === m)?.name ?? monthName(m);
+	const realMonth = () => (tplBack && !isTemplate(tplBack) ? tplBack : ui.now);
+	async function openTemplate(key: string) {
+		if (!tplMode) tplBack = ui.month;
+		tplSheet = false;
+		mode = 'none';
+		val = 'plan';
+		whomVal = 'plan';
+		await load(key);
+	}
+	async function makeTemplate() {
+		try {
+			const d = await api('/api/frame', { action: 'tplSave', month: ui.month, name: tplName, from: ui.month });
+			if (!tplMode) tplBack = ui.month;
+			data = d;
+			ui.month = d.month;
+			tplName = '';
+			tplSheet = false;
+			val = 'plan';
+			whomVal = 'plan';
+			problem = null;
+		} catch (e) {
+			problem = (e as Error).message;
+		}
+	}
+	async function removeTemplate() {
+		if (!tplNow || !confirm(`${t('tpl.delete')}: ${tplNow.name}?`)) return;
+		const back = realMonth();
+		try {
+			data = await api('/api/frame', { action: 'tplDelete', month: back, key: ui.month });
+			ui.month = back;
+		} catch (e) {
+			problem = (e as Error).message;
+		}
+	}
+	// the other screens know real months only
+	onDestroy(() => {
+		if (isTemplate(ui.month)) ui.month = realMonth();
+	});
+
 	async function load(m = ui.month) {
 		try {
 			data = await api(`/api/frame?m=${m}`);
@@ -618,7 +672,7 @@
 {#snippet block(f: PersonFrame)}
 	{@const p = person(f.personId)}
 	{@const mine = data?.categories ?? []}
-	<section class="person" data-person={f.personId} style:--c={tint(p)} aria-label={p?.name} use:foldable={`cat:p${f.personId}`}>
+	<section class="person" data-person={f.personId} style:--c={tint(p)} aria-label={p?.name} class:tpl={tplMode} style:--bar-h="{barH + 1}px" use:foldable={`cat:p${f.personId}`}>
 		<header>
 			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="frame.income" /></h2>
 		</header>
@@ -708,10 +762,12 @@
 	<section class="card whom" use:foldable={'cat:whom'}>
 		<header class="wh">
 			<h2><Users size={18} /> {t('whom.title')} <HelpIcon topic="categories.forwhom" /></h2>
-			<div class="seg small" role="radiogroup" aria-label={t('whom.title')}>
+{#if !tplMode}
+							<div class="seg small" role="radiogroup" aria-label={t('whom.title')}>
 				<button role="radio" aria-checked={whomVal === 'plan'} class:on={whomVal === 'plan'} onclick={() => (whomVal = 'plan')}>{t('frame.plan')}</button>
 				<button role="radio" aria-checked={whomVal === 'fact'} class:on={whomVal === 'fact'} onclick={() => (whomVal = 'fact')}>{t('frame.fact')}</button>
 			</div>
+			{/if}
 		</header>
 		{#if !anyPurpose}
 			<p class="note">{t('whom.hint')}</p>
@@ -782,7 +838,7 @@
 -->
 {#snippet tablebar()}
 	{@const allShut = jumpGroups.length > 0 && jumpGroups.every((g) => closed.includes(String(g.id)))}
-	<div class="tbar">
+	<div class="tbar" bind:clientHeight={barH}>
 		{#if mode === 'pick'}
 			<div class="trow" role="toolbar" aria-label={t('cat.pick')}>
 				<span class="tcount">{t('cat.picked')}: <b>{picked.length}</b></span>
@@ -798,7 +854,8 @@
 				<button class="tbtn" onclick={() => setMode('pick')}><ListChecks size={16} /> {t('cat.pick')}</button>
 				<button class="tbtn" class:on={mode === 'sort'} aria-pressed={mode === 'sort'} onclick={() => setMode('sort')}><ArrowUpDown size={16} /> {t('cat.sort')}</button>
 				{#if jumpGroups.length}<button class="tbtn" onclick={foldAll}>{#if allShut}<ChevronsUpDown size={16} /> {t('fold.open')}{:else}<ChevronsDownUp size={16} /> {t('fold.close')}{/if}</button>{/if}
-				{#if data?.planMonths.length && !planLocked}<button class="tbtn" onclick={() => ((takeFrom = data!.planMonths.find((m) => m < ui.month) ?? data!.planMonths[0]), (takeReplace = false), (taking = true))}><CopyPlus size={16} /> {t('frame.take')}</button>{/if}
+				{#if (data?.planMonths.length || data?.templates.some((x) => x.key !== ui.month)) && !planLocked}<button class="tbtn" onclick={() => ((takeFrom = data!.planMonths.find((m) => m < ui.month) ?? data!.planMonths[0] ?? data!.templates.find((x) => x.key !== ui.month)?.key ?? ''), (takeReplace = false), (taking = true))}><CopyPlus size={16} /> {t('frame.take')}</button>{/if}
+				<button class="tbtn" class:on={tplMode} onclick={() => (tplSheet = true)}><LayoutTemplate size={16} /> {t('tpl.many')}</button>
 				<HelpIcon topic="categories.edit" size={16} />
 			</div>
 			{#if mode === 'sort'}<p class="thint">{t('cat.sort.hint')}</p>{/if}
@@ -922,7 +979,7 @@
 {/snippet}
 
 {#snippet both()}
-	<section class="person bothb" class:showplan={val === 'plan'} aria-label={t('view.all')} use:foldable={'cat:both'}>
+	<section class="person bothb" class:showplan={val === 'plan' || tplMode} class:tpl={tplMode} style:--bar-h="{barH + 1}px" aria-label={t('view.all')} use:foldable={'cat:both'}>
 		<header>
 			<h2>{t('view.all')} <HelpIcon topic="frame.family" /></h2>
 			<div class="seg small pf" role="radiogroup" aria-label={t('frame.plan')}>
@@ -1020,14 +1077,24 @@
 		<h1>{t('frame.title')} <HelpIcon topic="frame.screen" /></h1>
 		<p class="remind">{t('frame.remind')}</p>
 	</div>
-	<MonthNav month={ui.month} onGo={load} />
+	{#if tplMode && tplNow}
+		<div class="tplhead">
+			<span class="tpltag"><LayoutTemplate size={15} /> {t('tpl.one')}</span>
+			<input class="tplname" aria-label={t('tpl.name')} maxlength="60" value={tplNow.name} onchange={(e) => act({ action: 'tplRename', key: ui.month, name: e.currentTarget.value })} />
+			<button class="icon" aria-label={t('tpl.delete')} title={t('tpl.delete')} onclick={removeTemplate}><Trash2 size={16} /></button>
+			<button class="tplback" onclick={() => load(realMonth())}>{t('tpl.back')}</button>
+		</div>
+	{:else}
+		<MonthNav month={ui.month} onGo={load} />
+	{/if}
 </div>
 
 {#if problem}<p class="error" role="alert">{problem}</p>{/if}
 
 {#if data}
 	<ViewSwitch people={data.people} />
-	{#if terms.length}
+	{#if tplMode}<p class="note tplnote">{t('tpl.hint')} <HelpIcon topic="categories.templates" size={15} /></p>{/if}
+	{#if terms.length && !tplMode}
 		<section class="card terms" use:foldable={'cat:terms'}>
 			<h2><Clock size={18} /> {t('term.title.many')} <HelpIcon topic="categories.term" /></h2>
 			<ul>
@@ -1045,11 +1112,11 @@
 			</ul>
 		</section>
 	{/if}
-	{#if data.categories.length}
+	{#if data.categories.length && !tplMode}
 		<MonthCard state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
 	{/if}
 	{#if data.categories.length}
-		{#if dueLeft.length && !planLocked}
+		{#if dueLeft.length && !planLocked && !tplMode}
 			<div class="strip">
 				<span class="muted">{t('frame.due')} <HelpIcon topic="categories.due" size={15} /></span>
 				{#each dueLeft as g (g.goalId)}
@@ -1059,6 +1126,7 @@
 		{/if}
 		{@render tablebar()}
 	{/if}
+	{#if !tplMode}
 	<section class="card inc" use:foldable={'cat:inc'}>
 		<header>
 			<h2>{t('frame.incomes')} <HelpIcon topic="frame.incomes" /></h2>
@@ -1078,14 +1146,15 @@
 			</div>
 		{/each}
 	</section>
-	{#if ui.view === 'all'}
+	{/if}
+	{#if ui.view === 'all' && !tplMode}
 		<section class="card" use:foldable={'cat:family'}>
 			<h2>{t('frame.family')}</h2>
 			{@render money(family, false, (data?.money ?? []).reduce((s, m) => s + m.future, 0))}
 		</section>
 	{/if}
 	{#if data.categories.length}{@render whomCard()}{/if}
-	{#if ui.view === 'all' && settlement && anyShared}
+	{#if ui.view === 'all' && settlement && anyShared && !tplMode}
 		{@const st = settlement}
 		{@const [a, b] = data.people}
 		<section class="card" use:foldable={'cat:settle'}>
@@ -1130,7 +1199,7 @@
 			{#each shown as f (f.personId)}{@render block(f)}{/each}
 		</div>
 	{/if}
-	{#if data.categories.length}
+	{#if data.categories.length && !tplMode}
 		<Journal expenses={shownExpenses} categories={data.categories} people={sheetPeople} only={journalOnly} locked={monthClosed} onOnly={(id) => (journalOnly = id)} onEdit={(e) => (expense = e)} onAdd={() => newExpense(journalOnly ?? undefined)} />
 		<!-- room under the last block: the button that writes an expense must not cover it -->
 		<div class="fabroom" aria-hidden="true"></div>
@@ -1144,17 +1213,43 @@
 	{/key}
 {/if}
 
+{#if tplSheet && data}
+	<div class="backdrop" role="presentation" onclick={() => (tplSheet = false)}></div>
+	<div class="sheet" role="dialog" aria-label={t('tpl.many')}>
+		<header><b>{t('tpl.many')} <HelpIcon topic="categories.templates" size={16} /></b><button class="link" onclick={() => (tplSheet = false)}>{t('done')}</button></header>
+		{#if data.templates.length}
+			<ul class="tpllist">
+				{#each data.templates as x (x.key)}
+					<li><button class:on={x.key === ui.month} onclick={() => openTemplate(x.key)}><LayoutTemplate size={15} /> {x.name}</button></li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="note">{t('tpl.none')}</p>
+		{/if}
+		<label class="lbl" for="tplnew">{tplMode ? t('tpl.new.copy') : t('tpl.new')}</label>
+		<form class="tplnew" onsubmit={(e) => (e.preventDefault(), makeTemplate())}>
+			<input id="tplnew" maxlength="60" autocomplete="off" placeholder={t('tpl.name.ph')} bind:value={tplName} />
+			<button class="tbtn on" disabled={!tplName.trim()}>{t('tpl.save')}</button>
+		</form>
+	</div>
+{/if}
+
 {#if taking && data}
 	<div class="backdrop" role="presentation" onclick={() => (taking = false)}></div>
 	<div class="sheet" role="dialog" aria-label={t('frame.take')}>
 		<header><b>{t('frame.take')} <HelpIcon topic="frame.take" size={16} /></b><button class="link" onclick={() => (taking = false)}>{t('cancel')}</button></header>
 		<label class="lbl" for="takefrom">{t('frame.take.from')}</label>
 		<select id="takefrom" bind:value={takeFrom}>
-			{#each data.planMonths as m (m)}<option value={m}>{monthName(m)}</option>{/each}
+			{#if data.templates.some((x) => x.key !== ui.month)}
+				<optgroup label={t('tpl.many')}>{#each data.templates.filter((x) => x.key !== ui.month) as x (x.key)}<option value={x.key}>{x.name}</option>{/each}</optgroup>
+			{/if}
+			{#if data.planMonths.length}
+				<optgroup label={t('tpl.months')}>{#each data.planMonths as m (m)}<option value={m}>{monthName(m)}</option>{/each}</optgroup>
+			{/if}
 		</select>
 		<label class="check"><input type="checkbox" bind:checked={takeReplace} /> {t('frame.take.replace')}</label>
 		<p class="note">{takeReplace ? t('frame.take.hint.replace') : t('frame.take.hint.fill')} {ui.view === 'all' ? t('frame.take.both') : `${t('frame.take.one')} ${person(ui.view as number)?.name}.`}</p>
-		<button class="primary" onclick={takePlan}>{t('frame.take.go')} {monthName(ui.month)}</button>
+		<button class="primary" onclick={takePlan}>{t('frame.take.go')} {sourceName(ui.month)}</button>
 	</div>
 {/if}
 
@@ -1206,11 +1301,12 @@
 			{#if (data?.people.length ?? 0) > 1 && cellsOf(c.id).some((x) => x.plan) && !planLocked}
 				<button class="pill" onclick={() => act({ action: 'half', categoryId: c.id })}>{t('cat.half')}</button>
 			{/if}
-			{#if !monthClosed}<button class="pill" onclick={() => (newExpense(c.id), (more = null))}><ReceiptText size={15} /> {t('exp.fab')}</button>{/if}
+			{#if !monthClosed && !tplMode}<button class="pill" onclick={() => (newExpense(c.id), (more = null))}><ReceiptText size={15} /> {t('exp.fab')}</button>{/if}
 			{#if planned(c.id).length && !planLocked}
 				<button class="pill" onclick={() => switchOff(c.id)}>{manualOff(c.id) ? t('cat.off.on') : t('cat.off.do')}</button>
 				<p class="note">{t('cat.off.hint')}</p>
 			{/if}
+			{#if !tplMode}
 			<label class="lbl" for="cevery">{t('cat.every')} <HelpIcon topic="categories.every" size={15} /></label>
 			<select id="cevery" value={c.every} onchange={(e) => change({ every: Number(e.currentTarget.value), anchor: ui.month })}>
 				{#each EVERY as n (n)}<option value={n}>{t(`every.${n}` as Key)}</option>{/each}
@@ -1219,6 +1315,7 @@
 				<p class="note">
 					{#if dueIn(c, ui.month)}{t('cat.every.due')} {monthName(ui.month)}.{:else}{t('cat.every.next')} {monthName(nextDueMonth(c, ui.month))}. <button class="lnk" onclick={() => change({ anchor: ui.month })}>{t('cat.every.here')} {monthName(ui.month)}</button>{/if}
 				</p>
+			{/if}
 			{/if}
 		{/if}
 		{#if twins.length}
@@ -1540,6 +1637,142 @@
 		background: var(--bg);
 		color: inherit;
 		font-size: 16px;
+	}
+	/* a benchmark open in the month's place: its name where the month's name stands */
+	.tplhead {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		min-width: 0;
+		padding: 6px 8px 6px 12px;
+		border-radius: var(--r);
+		background: var(--surface);
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
+	.tpltag {
+		flex: 1;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+		font-weight: 700;
+		color: var(--muted);
+	}
+	/* the name takes a line of its own: on a phone it would be cut short beside the buttons */
+	.tplname {
+		order: 3;
+		flex: 1 1 100%;
+		min-width: 60px;
+		min-height: 36px;
+		padding: 0 8px;
+		border: 1px solid transparent;
+		border-radius: 8px;
+		background: none;
+		font-size: 16px;
+		font-weight: 700;
+	}
+	.tplname:hover,
+	.tplname:focus {
+		border-color: var(--line);
+		outline: none;
+	}
+	.tplback {
+		flex: none;
+		min-height: 34px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		font-size: 13px;
+		cursor: pointer;
+	}
+	.tplnote {
+		max-width: 600px;
+		margin: 0 0 12px;
+	}
+	.tpllist {
+		display: grid;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.tpllist button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		min-height: 44px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		font-size: 15px;
+		text-align: start;
+		cursor: pointer;
+	}
+	.tpllist button.on {
+		border-color: var(--text);
+		font-weight: 700;
+	}
+	.tplnew {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 8px;
+	}
+	.tplnew input {
+		box-sizing: border-box;
+		min-width: 0;
+		min-height: 42px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		font-size: 16px;
+	}
+	.tplnew .tbtn {
+		min-height: 42px;
+		padding: 0 16px;
+		font-size: 15px;
+	}
+	/* a benchmark holds a plan only: the fact and what is counted from it are put away */
+	.bothb.tpl .seg.pf,
+	.bothb.tpl .bg .fc,
+	.bothb.tpl .bg .tw {
+		display: none;
+	}
+	.bothb.tpl .bg .tn {
+		display: block;
+	}
+	/* nothing is paid in a benchmark */
+	.person.tpl .paid {
+		display: none;
+	}
+	@media (min-width: 761px) {
+		.bothb.tpl {
+			max-width: 560px;
+		}
+		.bothb.tpl .bg {
+			grid-template-columns: minmax(0, 1fr) repeat(2, 94px) 94px 58px;
+		}
+	}
+	.person.tpl:not(.bothb) .grid.row > :nth-child(n + 3):nth-child(-n + 5),
+	.person.tpl:not(.bothb) .grid.head > :nth-child(n + 3):nth-child(-n + 5),
+	.person.tpl:not(.bothb) .grid.total > :nth-child(n + 3):nth-child(-n + 5),
+	.person.tpl:not(.bothb) .grid.ghead > :nth-child(n + 3):nth-child(-n + 4),
+	.person.tpl:not(.bothb) .grid.prow > :nth-child(n + 3):nth-child(-n + 5) {
+		visibility: hidden;
+	}
+	/* the columns' names stay under the bar while the table is scrolled: a number is read by its column */
+	.bg.bhead,
+	.grid.head {
+		position: sticky;
+		top: var(--bar-h, 0px);
+		z-index: 4;
+		padding-block: 6px;
+		border-bottom: 1px solid var(--line);
+		background: var(--surface);
 	}
 	.fabroom {
 		height: 76px;

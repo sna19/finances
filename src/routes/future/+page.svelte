@@ -3,7 +3,8 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { byGroup, foldStore, pathOf } from '#lib/groups.js';
 	import { tagSums, type Tag } from '#lib/tags.js';
-	import type { Category } from '#lib/frame.js';
+	import type { Category, Cell } from '#lib/frame.js';
+	import { loadColor, loadLevel, templateLoad, type Template } from '#lib/template.js';
 	import Money from '#lib/Money.svelte';
 	import Comment from '#lib/Comment.svelte';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -99,6 +100,37 @@
 		const later = list.filter((x) => x.due > months[11]);
 		return { tiles: [...tiles, ...(later.length ? [{ month: 'later', items: later, total: sum(later) }] : [])] };
 	});
+	/**
+	 * The year's load (owner 3.12.2026: «календарь… графическая нагрузка на месяц: тяжёлый — высокий бар почти
+	 * красным, лёгкий — низкий зелёным; с бенчмарком и без»). A bar in every month's tile: its height — the month's
+	 * sum, its colour — how heavy the month is. Against a benchmark the bar stands on the ordinary month (grey) and
+	 * is coloured by what the future expenses add to it; without one — against the year's heaviest month.
+	 */
+	let templates = $state<Template[]>([]);
+	let bench = $state('');
+	let benchData = $state<{ categories: Category[]; cells: Cell[] } | null>(null);
+	async function loadBench(key: string) {
+		bench = key;
+		try {
+			localStorage.setItem('finances-load-bench', key);
+		} catch {
+			/* ignore */
+		}
+		if (!key) return (benchData = null);
+		try {
+			const f = await api(`/api/frame?m=${key}`);
+			benchData = { categories: f.categories, cells: f.cells };
+		} catch {
+			benchData = null;
+		}
+	}
+	const load = $derived.by(() => {
+		const ids = shownPeople.map((p) => p.id);
+		const rows = year.tiles.filter((x) => x.month !== 'later').map((x) => ({ month: x.month, extra: x.total, base: benchData ? templateLoad(benchData.categories, benchData.cells, x.month, ids) : 0 }));
+		const maxExtra = Math.max(0, ...rows.map((r) => r.extra));
+		const maxTotal = Math.max(1, ...rows.map((r) => r.base + r.extra));
+		return new Map(rows.map((r) => [r.month, { ...r, level: loadLevel(r.extra, r.base, maxExtra), baseH: (r.base / maxTotal) * 100, extraH: (r.extra / maxTotal) * 100 }]));
+	});
 	const chosen = $derived(year.tiles.find((x) => x.month === picked) ?? year.tiles.find((x) => x.items.length) ?? year.tiles[0]);
 	const mShort = (m: string) => (m === 'later' ? t('future.later') : new Intl.DateTimeFormat(i18n.locale, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1))));
 	const allKeys = $derived(shownPeople.flatMap((p) => sections(p.id).map((x) => x.key)));
@@ -127,6 +159,19 @@
 			/* ignore */
 		}
 		act();
+		// the benchmarks the year can be weighed against, and the one chosen last time
+		api(`/api/frame?m=${now}`)
+			.then((f) => {
+				templates = f.templates ?? [];
+				let k: string | null = null;
+				try {
+					k = localStorage.getItem('finances-load-bench');
+				} catch {
+					/* ignore */
+				}
+				if (k && templates.some((x) => x.key === k)) loadBench(k);
+			})
+			.catch(() => {});
 	});
 
 	function edit(g: Goal | null, personId?: number) {
@@ -245,14 +290,36 @@
 		{/if}
 	{/if}
 	{#if mode === 'tiles' && data.goals.length}
+		{#if templates.length}
+			<label class="benchsel">
+				<span>{t('load.against')}</span>
+				<select value={bench} onchange={(e) => loadBench(e.currentTarget.value)}>
+					<option value="">{t('load.none')}</option>
+					{#each templates as x (x.key)}<option value={x.key}>{x.name}</option>{/each}
+				</select>
+			</label>
+		{/if}
 		<div class="year">
 			{#each year.tiles as m (m.month)}
-				<button class="tile" class:on={chosen?.month === m.month} class:blank={!m.items.length} aria-pressed={chosen?.month === m.month} onclick={() => (picked = m.month)}>
+				{@const l = load.get(m.month)}
+				<button class="tile" class:on={chosen?.month === m.month} class:blank={!m.items.length && !l?.base} aria-pressed={chosen?.month === m.month} onclick={() => (picked = m.month)}>
 					<span class="tm">{mShort(m.month)}{#if m.month !== 'later' && m.month.slice(5) === '01'} <small>{m.month.slice(0, 4)}</small>{/if}</span>
-					{#if m.items.length}<b><Money value={m.total} cents="none" /></b><small>{m.items.length}</small>{:else}<b class="none">—</b>{/if}
+					<span class="lbar" aria-hidden="true">
+						{#if l?.base}<i class="base" style:height="{Math.max(3, l.baseH)}%"></i>{/if}
+						{#if l?.extra}<i class="extra" style:height="{Math.max(4, l.extraH)}%" style:background={loadColor(l.level, ui.dark)}></i>{/if}
+					</span>
+					{#if m.items.length}<b><Money value={m.total} cents="none" /></b>{:else}<b class="none">—</b>{/if}
+					{#if l?.base}<small>{t('load.total')} <Money value={l.base + l.extra} cents="none" /></small>{:else if m.items.length}<small>{m.items.length}</small>{/if}
 				</button>
 			{/each}
 		</div>
+		<p class="legend">
+			<span>{t('load.light')}</span>
+			<i class="grad" style:background="linear-gradient(to {i18n.lang === 'he' ? 'left' : 'right'}, {[0, 0.25, 0.5, 0.75, 1].map((x) => loadColor(x, ui.dark)).join(', ')})"></i>
+			<span>{t('load.heavy')}</span>
+			{#if benchData}<i class="sw"></i><span>{t('load.base')}</span>{/if}
+			<HelpIcon topic="future.load" size={15} />
+		</p>
 		{#if chosen}
 			<section class="card chosen">
 				<header>
@@ -340,13 +407,78 @@
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 1px;
-		min-height: 62px;
+		min-height: 120px;
 		padding: 8px 10px;
 		border: 1px solid transparent;
 		border-radius: 12px;
 		background: var(--surface);
 		text-align: start;
 		cursor: pointer;
+	}
+	/* the month's load: a bar that stands on the tile's floor — the ordinary month in grey, what is added in colour */
+	.lbar {
+		display: flex;
+		flex-direction: column-reverse;
+		gap: 2px;
+		width: 100%;
+		height: 52px;
+		margin: 4px 0 3px;
+	}
+	.lbar i {
+		display: block;
+		flex: none;
+		width: 100%;
+	}
+	.lbar .base {
+		border-radius: 2px;
+		background: var(--surface-2);
+	}
+	.lbar .extra {
+		border-radius: 4px 4px 2px 2px;
+	}
+	.lbar .base + .extra {
+		border-radius: 4px 4px 0 0;
+	}
+	.benchsel {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		max-width: 620px;
+		margin-bottom: 8px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.benchsel select {
+		min-height: 36px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--surface);
+		color: var(--text);
+		font-size: 14px;
+	}
+	.legend {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		max-width: 620px;
+		margin: 8px 0 12px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.legend .grad {
+		width: 72px;
+		height: 8px;
+		border-radius: 4px;
+	}
+	.legend .sw {
+		width: 12px;
+		height: 8px;
+		margin-inline-start: 10px;
+		border-radius: 2px;
+		background: var(--surface-2);
+		box-shadow: inset 0 0 0 1px var(--line);
 	}
 	.tile.on {
 		border-color: var(--text);

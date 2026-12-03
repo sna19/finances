@@ -6,7 +6,7 @@ import { listTags } from './tags.js';
 
 /** Everything the report by months needs: the people, their categories (archived too) and every month's numbers */
 export function getReport(db: Database.Database) {
-	const cells = db.prepare('select category_id as categoryId, person_id as personId, month, plan, fact from category_months order by month').all() as MonthCell[];
+	const cells = db.prepare('select category_id as categoryId, person_id as personId, month, plan, fact from category_months where cast(substr(month, 1, 4) as integer) >= 1000 order by month').all() as MonthCell[];
 	// 3.12.2026: what stands under each tag, month by month — the parts written under a category, and the whole of a
 	// category that carries the tag itself where no part of it was written
 	const tagCells = db

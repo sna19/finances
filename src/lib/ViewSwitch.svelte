@@ -16,6 +16,8 @@
 
 <style>
 	.views {
+		/* a switch of three is a small thing: it keeps a hand's width, it is not stretched over a wide screen */
+		max-width: 420px;
 		display: flex;
 		gap: 2px;
 		padding: 2px;

@@ -3,6 +3,7 @@ import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
 import { deleteExpense, saveExpense } from '#lib/server/expenses.js';
 import { approvePlan, closeMonth, guardMonth, reopenMonth, setMonthNote, unapprovePlan } from '#lib/server/months.js';
+import { deleteTemplate, renameTemplate, saveTemplate } from '#lib/server/templates.js';
 import { copyPlan, getFrame, markShared, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, splitPlan, setCell, setSplit, setTagCell } from '#lib/server/frame.js';
 
 /** GET ?m=YYYY-MM — the month's frame: categories, plans and facts, incomes */
@@ -18,7 +19,8 @@ export function GET({ url }) {
 /**
  * POST { action: cell (personId, categoryId) | copyPlan | category | merge (id, into) | order (ids) | remove (ids) | seed |
  * approve | unapprove | close (note) | reopen | note | expense (id?, categoryId, personId, amountExpr, date, note, cash) |
- * expenseDelete (id), month, … } — answers with the month's frame again
+ * expenseDelete (id) | tplSave (name, from — answers with the new benchmark's frame) | tplRename (key, name) |
+ * tplDelete (key), month, … } — answers with the month's frame again
  */
 export async function POST({ request }) {
 	const b = await request.json().catch(() => null);
@@ -37,6 +39,9 @@ export async function POST({ request }) {
 		else if (b.action === 'mark') markShared(db, b.ids, b.shared);
 		else if (b.action === 'remove') removeCategories(db, b.ids);
 		else if (b.action === 'split') setSplit(db, b.split);
+		else if (b.action === 'tplSave') return json(getFrame(db, saveTemplate(db, b.name, b.from)));
+		else if (b.action === 'tplRename') renameTemplate(db, b.key, b.name);
+		else if (b.action === 'tplDelete') deleteTemplate(db, b.key);
 		else if (b.action === 'approve') approvePlan(db, b.month);
 		else if (b.action === 'unapprove') unapprovePlan(db, b.month);
 		else if (b.action === 'close') closeMonth(db, b.month, b.note);
