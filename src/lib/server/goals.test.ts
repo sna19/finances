@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ahead, goalsTotal, monthsBetween, nextDue, planOf, type Goal } from '../goals.js';
 import { openDb } from './db.js';
 import { InputError, listPeople } from './budget.js';
-import { contributeMonth, deleteGoal, listGoals, payGoal, saveGoal } from './goals.js';
+import { contributeMonth, deleteGoal, listGoals, orderGoals, payGoal, saveGoal } from './goals.js';
 
 const g = (over: Partial<Goal>): Goal => ({ id: 1, personId: 1, name: 'x', kind: 'yearly', due: '02', amountExpr: null, amount: 600000, savedExpr: null, saved: 0, savedMonth: null, paidThrough: null, note: null, sortOrder: 1, done: false, ...over });
 const NOW = '2026-11';
@@ -63,5 +63,42 @@ describe('goals in the database', () => {
 		expect(listGoals(db, true)).toHaveLength(2);
 		deleteGoal(db, ins);
 		expect(listGoals(db)).toEqual([]);
+	});
+});
+
+describe('an expense without a date', () => {
+	it('asks for nothing a month and stands outside the months ahead', () => {
+		const wish = g({ id: 9, kind: 'someday', due: '', amount: 400000, saved: 100000 });
+		expect(nextDue(wish, NOW)).toBe('');
+		expect(planOf(wish, NOW)).toMatchObject({ due: '', need: 300000, now: 0, monthly: 0, savedThisMonth: false });
+		const list = [g({ id: 1, due: '02' }), wish];
+		expect(ahead(list, NOW).flatMap((m) => m.items.map((p) => p.goal.id))).toEqual([1]);
+		expect(goalsTotal(list, NOW)).toMatchObject({ now: 200000, year: 600000, count: 1 });
+	});
+	it('is saved with no month, ordered by importance, given a month, and closed when paid', () => {
+		const { sqlite: db } = openDb(':memory:');
+		const [a] = listPeople(db);
+		const sofa = saveGoal(db, { personId: a.id, name: 'Диван', kind: 'someday', amountExpr: '4000' });
+		const bike = saveGoal(db, { personId: a.id, name: 'Велосипед', kind: 'someday', due: '2027-03', amountExpr: '2500' });
+		const lamp = saveGoal(db, { personId: a.id, name: 'Лампа', kind: 'someday', amountExpr: '300' });
+		const names = () => listGoals(db).filter((x) => x.kind === 'someday').map((x) => x.name);
+		expect(listGoals(db).map((x) => [x.name, x.kind, x.due])).toEqual([['Диван', 'someday', ''], ['Велосипед', 'someday', ''], ['Лампа', 'someday', '']]);
+		// the month's one tap passes them by
+		expect(contributeMonth(db, NOW)).toBe(0);
+		// dragged: the lamp is the most wanted now
+		orderGoals(db, [lamp, sofa, bike]);
+		expect(names()).toEqual(['Лампа', 'Диван', 'Велосипед']);
+		expect(() => orderGoals(db, [lamp, 999])).toThrow(InputError);
+		// given a month it becomes a one-off of that month — a month must be named
+		expect(() => saveGoal(db, { id: sofa, kind: 'once' })).toThrow(InputError);
+		saveGoal(db, { id: sofa, kind: 'once', due: '2027-04' });
+		expect(listGoals(db).find((x) => x.id === sofa)).toMatchObject({ kind: 'once', due: '2027-04' });
+		expect(names()).toEqual(['Лампа', 'Велосипед']);
+		// and back: the month is dropped
+		saveGoal(db, { id: sofa, kind: 'someday' });
+		expect(listGoals(db).find((x) => x.id === sofa)).toMatchObject({ kind: 'someday', due: '' });
+		// bought: closed like a one-off
+		payGoal(db, lamp, NOW);
+		expect(names()).toEqual(['Диван', 'Велосипед']);
 	});
 });

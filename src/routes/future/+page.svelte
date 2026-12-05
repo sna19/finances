@@ -10,10 +10,14 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Check from '@lucide/svelte/icons/check';
 	import Repeat from '@lucide/svelte/icons/repeat';
+	import GripVertical from '@lucide/svelte/icons/grip-vertical';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { foldable } from '#lib/fold.js';
-	import { goalsTotal, planOf, type Goal, type GoalPlan, type GoalsTotal } from '#lib/goals.js';
+	import { dated, goalsTotal, planOf, type Goal, type GoalPlan, type GoalsTotal } from '#lib/goals.js';
 	import { addMonths, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
@@ -30,7 +34,7 @@
 	}
 	let data = $state<{ people: Person[]; goals: Goal[]; categories: Category[]; tags: Tag[] } | null>(null);
 	// 2.12.2026: the list folds — by the month an expense is due, or by the group of its category; one tag at a time
-	let mode = $state<'month' | 'group' | 'tiles'>('tiles');
+	let mode = $state<'all' | 'month' | 'group' | 'tiles'>('all');
 	/** the tile chosen in the year of tiles: its expenses stand under the tiles */
 	let picked = $state<string | null>(null);
 	let only = $state<number | null>(null);
@@ -39,7 +43,7 @@
 	const cats = $derived(data?.categories ?? []);
 	const tagName = (id: number) => data?.tags.find((x) => x.id === id)?.name ?? '';
 	const sums = $derived(tagSums(data?.goals ?? []));
-	function setMode(m: 'month' | 'group' | 'tiles') {
+	function setMode(m: 'all' | 'month' | 'group' | 'tiles') {
 		mode = m;
 		try {
 			localStorage.setItem('finances-future-mode', m);
@@ -59,7 +63,7 @@
 		const byDue = (a: GoalPlan, b: GoalPlan) => a.due.localeCompare(b.due) || a.goal.sortOrder - b.goal.sortOrder;
 		if (mode === 'group') return byGroup(list, cats).map((g) => ({ key: `${personId}:g:${g.key}`, title: g.name || t('plan.nogroup'), total: g.total, items: g.items.map((x) => planOf(x, now)).sort(byDue) }));
 		const out = new Map<string, Sec>();
-		for (const x of list.map((g) => planOf(g, now)).sort(byDue)) {
+		for (const x of list.filter(dated).map((g) => planOf(g, now)).sort(byDue)) {
 			const sec = out.get(x.due) ?? { key: `${personId}:m:${x.due}`, title: monthName(x.due), total: 0, items: [] };
 			sec.items.push(x);
 			sec.total += x.goal.amount;
@@ -77,7 +81,7 @@
 	}
 	let problem = $state<string | null>(null);
 	const now = ui.now;
-	type Form = { id: number | null; personId: number; name: string; kind: 'yearly' | 'once'; mm: string; yyyy: string; amountExpr: string; savedExpr: string; note: string; categoryId: number | ''; tags: string };
+	type Form = { id: number | null; personId: number; name: string; kind: 'yearly' | 'once' | 'someday'; mm: string; yyyy: string; amountExpr: string; savedExpr: string; note: string; categoryId: number | ''; tags: string };
 	let form = $state<Form | null>(null);
 	let formError = $state<string | null>(null);
 
@@ -90,7 +94,7 @@
 	 * one, what is further than a year — in a tile of its own.
 	 */
 	const year = $derived.by(() => {
-		const list = (data?.goals ?? []).filter((g) => shownPeople.some((p) => p.id === g.personId) && (only === null || (g.tags ?? []).includes(only))).map((g) => planOf(g, now));
+		const list = (data?.goals ?? []).filter((g) => dated(g) && shownPeople.some((p) => p.id === g.personId) && (only === null || (g.tags ?? []).includes(only))).map((g) => planOf(g, now));
 		const months = Array.from({ length: 12 }, (_, i) => addMonths(now, i));
 		const sum = (xs: GoalPlan[]) => xs.reduce((n, x) => n + x.goal.amount, 0);
 		const tiles = months.map((m) => {
@@ -154,7 +158,7 @@
 		closed = folds.read();
 		try {
 			const m = localStorage.getItem('finances-future-mode');
-			if (m === 'group' || m === 'month' || m === 'tiles') mode = m;
+			if (m === 'all' || m === 'group' || m === 'month' || m === 'tiles') mode = m;
 		} catch {
 			/* ignore */
 		}
@@ -174,22 +178,82 @@
 			.catch(() => {});
 	});
 
-	function edit(g: Goal | null, personId?: number) {
+	function edit(g: Goal | null, personId?: number, kind: Form['kind'] = 'yearly') {
 		formError = null;
 		form = g
-			? { id: g.id, personId: g.personId, name: g.name, kind: g.kind, mm: g.kind === 'yearly' ? g.due : g.due.slice(5), yyyy: g.kind === 'once' ? g.due.slice(0, 4) : now.slice(0, 4), amountExpr: g.amountExpr ?? String(g.amount / 100), savedExpr: g.savedExpr ?? (g.saved ? String(g.saved / 100) : ''), note: g.note ?? '', categoryId: g.categoryId ?? '', tags: (g.tags ?? []).map(tagName).join(' ') }
-			: { id: null, personId: personId ?? data!.people[0].id, name: '', kind: 'yearly', mm: now.slice(5), yyyy: now.slice(0, 4), amountExpr: '', savedExpr: '', note: '', categoryId: '', tags: '' };
+			? { id: g.id, personId: g.personId, name: g.name, kind: g.kind, mm: g.kind === 'yearly' ? g.due : g.kind === 'once' ? g.due.slice(5) : now.slice(5), yyyy: g.kind === 'once' ? g.due.slice(0, 4) : now.slice(0, 4), amountExpr: g.amountExpr ?? String(g.amount / 100), savedExpr: g.savedExpr ?? (g.saved ? String(g.saved / 100) : ''), note: g.note ?? '', categoryId: g.categoryId ?? '', tags: (g.tags ?? []).map(tagName).join(' ') }
+			: { id: null, personId: personId ?? data!.people[0].id, name: '', kind, mm: now.slice(5), yyyy: now.slice(0, 4), amountExpr: '', savedExpr: '', note: '', categoryId: '', tags: '' };
 	}
 	async function save() {
 		if (!form) return;
 		const f = form;
-		const body = { action: 'save', ...(f.id ? { id: f.id } : {}), personId: f.personId, name: f.name, kind: f.kind, due: f.kind === 'yearly' ? f.mm : `${f.yyyy}-${f.mm}`, amountExpr: f.amountExpr, savedExpr: f.savedExpr, note: f.note, categoryId: f.categoryId === '' ? null : f.categoryId, tags: f.tags.split(/[\s,]+/).map((x) => x.replace(/^#/, '')).filter(Boolean) };
+		const body = { action: 'save', ...(f.id ? { id: f.id } : {}), personId: f.personId, name: f.name, kind: f.kind, due: f.kind === 'yearly' ? f.mm : f.kind === 'once' ? `${f.yyyy}-${f.mm}` : '', amountExpr: f.amountExpr, savedExpr: f.savedExpr, note: f.note, categoryId: f.categoryId === '' ? null : f.categoryId, tags: f.tags.split(/[\s,]+/).map((x) => x.replace(/^#/, '')).filter(Boolean) };
 		if (await act(body)) form = null;
+	}
+	/**
+	 * The whole picture in one list (owner 5.12.2026: «будущие расходы — не только по месяцам и группам, но списком
+	 * приоритетов: важнее сверху. „Хочу, но не знаю когда“ я организую перетаскиванием. Список с датами и список без
+	 * дат обязаны быть в одном списке, чтобы показывать всю картину: сначала месяцы, каждый свёрнут в одну строчку с
+	 * суммой; далее — без месяцев, его я и организую по срочности; могу перетащить в нужный месяц или „⋯“ — в месяц»).
+	 */
+	const wishes = $derived((data?.goals ?? []).filter((g) => !dated(g) && shownPeople.some((p) => p.id === g.personId) && (only === null || (g.tags ?? []).includes(only))).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id));
+	const wishSum = $derived(wishes.reduce((n, g) => n + g.amount, 0));
+	const yearSum = $derived(year.tiles.filter((x) => x.month !== 'later').reduce((n, x) => n + x.total, 0));
+	let openMonths = $state<string[]>([]);
+	const toggleMonth = (m: string) => (openMonths = openMonths.includes(m) ? openMonths.filter((x) => x !== m) : [...openMonths, m]);
+	/** the expense whose «⋯» is open: the months to put it into, and what else can be done with it */
+	let menuFor = $state<number | null>(null);
+	async function toMonth(id: number, month: string) {
+		if (await act({ action: 'save', id, kind: 'once', due: month })) ((menuFor = null), openMonths.includes(month) || (openMonths = [...openMonths, month]));
+	}
+	// the same grip as the categories' rows have: a wish is dragged among the wishes, or onto a month's line
+	let drag = $state<{ id: number; lastY: number; over: string | null; moved: boolean } | null>(null);
+	function grab(e: PointerEvent, id: number) {
+		e.preventDefault();
+		menuFor = null;
+		drag = { id, lastY: e.clientY, over: null, moved: false };
+		document.body.style.userSelect = 'none';
+		window.addEventListener('pointermove', dragMove);
+		window.addEventListener('pointerup', dragEnd);
+		window.addEventListener('pointercancel', dragEnd);
+	}
+	function dragMove(e: PointerEvent) {
+		if (!drag || !data) return;
+		const down = e.clientY > drag.lastY;
+		drag.lastY = e.clientY;
+		if (e.clientY < 90) window.scrollBy(0, -14);
+		else if (e.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
+		const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+		const monthEl = el?.closest<HTMLElement>('[data-month]');
+		drag.over = monthEl?.dataset.month ?? null;
+		const rowEl = el?.closest<HTMLElement>('[data-wish]');
+		const target = rowEl ? Number(rowEl.dataset.wish) : null;
+		if (drag.over || !rowEl || !target || target === drag.id) return;
+		const r = rowEl.getBoundingClientRect();
+		if (down ? e.clientY < r.top + r.height / 2 : e.clientY > r.top + r.height / 2) return;
+		const ids = wishes.map((g) => g.id).filter((id) => id !== drag!.id);
+		ids.splice(ids.indexOf(target) + (down ? 1 : 0), 0, drag.id);
+		const places = wishes.map((g) => g.sortOrder).sort((a, b) => a - b);
+		for (let i = 1; i < places.length; i++) if (places[i] <= places[i - 1]) places[i] = places[i - 1] + 0.001;
+		const at = new Map(ids.map((id, i) => [id, places[i]]));
+		data.goals = data.goals.map((g) => (at.has(g.id) ? { ...g, sortOrder: at.get(g.id)! } : g));
+		drag.moved = true;
+	}
+	async function dragEnd() {
+		window.removeEventListener('pointermove', dragMove);
+		window.removeEventListener('pointerup', dragEnd);
+		window.removeEventListener('pointercancel', dragEnd);
+		document.body.style.userSelect = '';
+		const d = drag;
+		drag = null;
+		if (!d) return;
+		if (d.over) return void (await toMonth(d.id, d.over));
+		if (d.moved) await act({ action: 'order', ids: wishes.map((g) => g.id) });
 	}
 	async function finish(action: 'pay' | 'delete') {
 		if (form?.id && (await act({ action, id: form.id, now }))) form = null;
 	}
-	const when = (p: GoalPlan) => (p.monthsLeft < 0 ? t('future.overdue') : p.monthsLeft === 0 ? t('future.dueNow') : `${t('future.left')} ${p.monthsLeft}`);
+	const when = (p: GoalPlan) => (p.goal.kind === 'someday' ? t('future.nodate') : p.monthsLeft < 0 ? t('future.overdue') : p.monthsLeft === 0 ? t('future.dueNow') : `${t('future.left')} ${p.monthsLeft}`);
 </script>
 
 {#snippet totals(x: GoalsTotal)}
@@ -206,12 +270,12 @@
 	<li>
 		<button class="goal" onclick={() => edit(g)}>
 			<span class="gtop">
-				<span class="gname">{#if mode === 'tiles' && ui.view === 'all'}<span class="dot" style:--c={tint(person(g.personId))}></span>{/if}{#if g.kind === 'yearly'}<Repeat size={13} />{/if}{g.name}</span>
+				<span class="gname">{#if (mode === 'tiles' || mode === 'all') && ui.view === 'all'}<span class="dot" style:--c={tint(person(g.personId))}></span>{/if}{#if g.kind === 'yearly'}<Repeat size={13} />{/if}{g.name}</span>
 				<Comment text={g.note} readonly><b class="num gsum">{fmt(g.amount, i18n.locale)}</b></Comment>
 			</span>
 			<span class="bar" aria-hidden="true"><i style:width="{pct}%"></i></span>
 			{#if g.categoryId || g.tags?.length || mode === 'group'}
-				<span class="gmeta">{#if mode === 'group'}<span>{monthName(p.due)}</span>{/if}{#if g.categoryId}<span>{pathOf(g.categoryId, cats)}</span>{/if}{#each g.tags ?? [] as tg (tg)}<span class="tag">#{tagName(tg)}</span>{/each}</span>
+				<span class="gmeta">{#if mode === 'group'}<span>{p.due ? monthName(p.due) : t('future.nodate')}</span>{/if}{#if g.categoryId}<span>{pathOf(g.categoryId, cats)}</span>{/if}{#each g.tags ?? [] as tg (tg)}<span class="tag">#{tagName(tg)}</span>{/each}</span>
 			{/if}
 			<span class="gsub">
 				<span>{#if p.need === 0}{t('future.ready')} ✓{:else}{t('future.ready')} <span class="num">{fmt(g.saved, i18n.locale)}</span> {t('future.of')} <span class="num">{fmt(g.amount, i18n.locale)}</span>{/if}</span>
@@ -274,12 +338,13 @@
 	{#if data.goals.length}
 		<div class="tools">
 			<div class="seg small" role="radiogroup" aria-label={t('future.groupBy')}>
+				<button role="radio" aria-checked={mode === 'all'} class:on={mode === 'all'} onclick={() => setMode('all')}>{t('future.byAll')}</button>
 				<button role="radio" aria-checked={mode === 'tiles'} class:on={mode === 'tiles'} onclick={() => setMode('tiles')}>{t('future.byTiles')}</button>
 				<button role="radio" aria-checked={mode === 'month'} class:on={mode === 'month'} onclick={() => setMode('month')}>{t('future.byMonth')}</button>
 				<button role="radio" aria-checked={mode === 'group'} class:on={mode === 'group'} onclick={() => setMode('group')}>{t('future.byGroup')}</button>
 			</div>
 			<HelpIcon topic="future.groups" size={16} />
-			{#if mode !== 'tiles'}<button class="foldall" onclick={foldAll}>{allKeys.every((k) => closed.includes(k)) ? t('fold.open') : t('fold.close')}</button>{/if}
+			{#if mode !== 'tiles' && mode !== 'all'}<button class="foldall" onclick={foldAll}>{allKeys.every((k) => closed.includes(k)) ? t('fold.open') : t('fold.close')}</button>{/if}
 		</div>
 		{#if data.tags.some((x) => sums.has(x.id))}
 			<div class="filters">
@@ -289,7 +354,67 @@
 			</div>
 		{/if}
 	{/if}
-	{#if mode === 'tiles' && data.goals.length}
+	{#if mode === 'all'}
+		<!-- the whole picture: the months first, a line each; then what has no date, in the order of its importance -->
+		<section class="card picture">
+			<header>
+				<h2>{t('future.all')} <HelpIcon topic="future.someday" /></h2>
+				<button class="pill" onclick={() => edit(null, shownPeople[0]?.id)}><Plus size={16} /> {t('future.add')}</button>
+			</header>
+			<ul class="mrows">
+				{#each year.tiles as m (m.month)}
+					{@const open = openMonths.includes(m.month)}
+					<li data-month={m.month === 'later' ? undefined : m.month} class:over={drag?.over === m.month} class:blank={!m.items.length}>
+						<button class="mrow" aria-expanded={open} disabled={!m.items.length} onclick={() => toggleMonth(m.month)}>
+							<span class="chev" class:open><ChevronDown size={16} /></span>
+							<span class="mname">{m.month === 'later' ? t('future.later') : monthName(m.month)}</span>
+							{#if m.items.length}<small>{m.items.length}</small>{/if}
+							<b class="num">{#if m.items.length}{fmt(m.total, i18n.locale)}{:else}—{/if}</b>
+						</button>
+						{#if open && m.items.length}<ul class="in">{#each m.items as x (x.goal.id)}{@render item(x)}{/each}</ul>{/if}
+					</li>
+				{/each}
+			</ul>
+			<p class="mtotal"><span>{t('future.year')}</span> <b class="num">{fmt(yearSum, i18n.locale)}</b> <small>· <span class="num">{fmt(Math.round(yearSum / 12 / 100) * 100, i18n.locale)}</span> {t('future.average')}</small></p>
+
+			<header class="wh">
+				<h3>{t('future.someday')}{#if wishes.length} <small>{wishes.length}</small>{/if}</h3>
+				{#if wishes.length}<b class="num">{fmt(wishSum, i18n.locale)}</b>{/if}
+				<button class="pill" onclick={() => edit(null, shownPeople[0]?.id, 'someday')}><Plus size={16} /> {t('future.add')}</button>
+			</header>
+			<p class="note">{wishes.length ? t('future.someday.note') : t('future.someday.empty')}</p>
+			<ol class="wishes">
+				{#each wishes as g, i (g.id)}
+					<li data-wish={g.id} class:dragging={drag?.id === g.id}>
+						<div class="wrow">
+							<span class="grip" role="button" tabindex="-1" aria-label="{t('plan.drag')}: {g.name}" title={t('plan.drag')} onpointerdown={(e) => grab(e, g.id)}><GripVertical size={16} /></span>
+							<button class="wmain" onclick={() => edit(g)}>
+								<span class="rank">{i + 1}</span>
+								<span class="wname">{#if ui.view === 'all'}<span class="dot" style:--c={tint(person(g.personId))}></span>{/if}{g.name}</span>
+								<b class="num">{fmt(g.amount, i18n.locale)}</b>
+							</button>
+							<button class="dots" aria-label="{t('future.more')}: {g.name}" title={t('future.more')} aria-expanded={menuFor === g.id} onclick={() => (menuFor = menuFor === g.id ? null : g.id)}><Ellipsis size={18} /></button>
+						</div>
+						{#if menuFor === g.id}
+							<div class="wmenu">
+								<span class="cap">{t('future.toMonth')}</span>
+								<div class="mchips">
+									{#each year.tiles.filter((x) => x.month !== 'later') as m (m.month)}
+										<button onclick={() => toMonth(g.id, m.month)}>{mShort(m.month)}{#if m.month.slice(5) === '01'} <small>{m.month.slice(0, 4)}</small>{/if}</button>
+									{/each}
+								</div>
+								<div class="wacts">
+									<button aria-label={t('goal.edit')} title={t('goal.edit')} onclick={() => ((menuFor = null), edit(g))}><Pencil size={16} /></button>
+									<button aria-label={t('goal.pay')} title={t('goal.pay')} onclick={() => act({ action: 'pay', id: g.id, now }).then(() => (menuFor = null))}><Check size={16} /></button>
+									<button class="danger" aria-label={t('goal.delete')} title={t('goal.delete')} onclick={() => act({ action: 'delete', id: g.id }).then(() => (menuFor = null))}><Trash2 size={16} /></button>
+								</div>
+							</div>
+						{/if}
+					</li>
+				{/each}
+			</ol>
+		</section>
+	{:else if mode === 'tiles' && data.goals.length}
 		{#if templates.length}
 			<label class="benchsel">
 				<span>{t('load.against')}</span>
@@ -348,8 +473,10 @@
 			<div class="seg" role="radiogroup">
 				<button role="radio" aria-checked={f.kind === 'yearly'} class:on={f.kind === 'yearly'} onclick={() => (f.kind = 'yearly')}>{t('goal.yearly')}</button>
 				<button role="radio" aria-checked={f.kind === 'once'} class:on={f.kind === 'once'} onclick={() => (f.kind = 'once')}>{t('goal.once')}</button>
+				<button role="radio" aria-checked={f.kind === 'someday'} class:on={f.kind === 'someday'} onclick={() => (f.kind = 'someday')}>{t('goal.someday')}</button>
 			</div>
-			<div class="pair">
+			{#if f.kind === 'someday'}<p class="note">{t('goal.someday.note')}</p>{/if}
+			<div class="pair" hidden={f.kind === 'someday'}>
 				<label>{t('goal.month')}<select bind:value={f.mm}>{#each MONTHS as m (m)}<option value={m}>{mName(m)}</option>{/each}</select></label>
 				{#if f.kind === 'once'}<label>{t('goal.year')}<select bind:value={f.yyyy}>{#each YEARS as y (y)}<option value={y}>{y}</option>{/each}</select></label>{/if}
 			</div>
@@ -921,5 +1048,225 @@
 	.seg button.on {
 		background: var(--surface);
 		font-weight: 700;
+	}
+	/* the whole picture: the months — a line each; then what has no date, by importance */
+	.picture header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.mrows,
+	.wishes,
+	.mrows .in {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.mrows {
+		margin-top: 8px;
+	}
+	.mrows > li {
+		border-top: 1px solid var(--line);
+		border-radius: 8px;
+	}
+	/* a wish dragged over a month's line: it will stand in that month */
+	.mrows > li.over {
+		outline: 2px solid var(--accent);
+		background: var(--surface-2, rgba(127, 127, 127, 0.12));
+	}
+	.mrow {
+		display: grid;
+		grid-template-columns: 18px minmax(0, 1fr) auto auto;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		min-height: 38px;
+		padding: 0 2px;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.mrow:disabled {
+		cursor: default;
+	}
+	.mrows .blank .mrow {
+		color: var(--muted);
+	}
+	.mrow small {
+		color: var(--muted);
+	}
+	.mrow b {
+		direction: ltr;
+	}
+	.chev {
+		display: inline-flex;
+		color: var(--muted);
+		transform: rotate(-90deg);
+		transition: transform 0.15s;
+	}
+	:global([dir='rtl']) .chev {
+		transform: rotate(90deg);
+	}
+	.chev.open {
+		transform: none;
+	}
+	.mrows .blank .chev {
+		visibility: hidden;
+	}
+	.mrows .in {
+		padding: 0 0 8px;
+	}
+	.mtotal {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 8px;
+		margin: 0;
+		padding: 10px 2px 0;
+		border-top: 2px solid var(--line);
+		font-size: 14px;
+	}
+	.mtotal span:first-child,
+	.mtotal small {
+		color: var(--muted);
+	}
+	.mtotal b {
+		direction: ltr;
+	}
+	.picture .wh {
+		margin-top: 20px;
+	}
+	.wh h3 {
+		flex: 1;
+		margin: 0;
+		font-size: 16px;
+	}
+	.wh h3 small {
+		margin-inline-start: 6px;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.wh b {
+		direction: ltr;
+	}
+	.wishes {
+		margin-top: 6px;
+	}
+	.wishes > li {
+		border-top: 1px solid var(--line);
+	}
+	.wishes > li.dragging {
+		background: var(--surface-2, rgba(127, 127, 127, 0.12));
+		border-radius: 8px;
+	}
+	.wrow {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 44px;
+	}
+	.grip {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 26px;
+		height: 40px;
+		color: var(--muted);
+		cursor: grab;
+		touch-action: none;
+	}
+	.wmain {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 40px;
+		padding: 0;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.rank {
+		flex: none;
+		min-width: 20px;
+		color: var(--muted);
+		font-size: 13px;
+		font-variant-numeric: tabular-nums;
+	}
+	.wname {
+		flex: 1;
+		min-width: 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		overflow-wrap: anywhere;
+	}
+	.wmain b {
+		flex: none;
+		direction: ltr;
+	}
+	.dots {
+		flex: none;
+		display: inline-grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.wmenu {
+		display: grid;
+		gap: 8px;
+		padding: 4px 0 12px;
+		padding-inline-start: 30px;
+	}
+	.wmenu .cap {
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.mchips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.mchips button,
+	.wacts button {
+		min-height: 34px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
+		color: inherit;
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.mchips small {
+		color: var(--muted);
+	}
+	.wacts {
+		display: flex;
+		gap: 6px;
+	}
+	.wacts button {
+		display: inline-grid;
+		place-items: center;
+		width: 40px;
+		padding: 0;
+		color: var(--muted);
+	}
+	.wacts .danger {
+		color: var(--bad, #c0392b);
 	}
 </style>

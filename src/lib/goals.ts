@@ -8,8 +8,13 @@ export interface Goal {
 	id: number;
 	personId: number;
 	name: string;
-	kind: 'yearly' | 'once';
-	/** yearly: «02»; once: «2027-06» */
+	/**
+	 * yearly — every year in its month; once — by a month; someday — wanted, no date yet (owner 5.12.2026: «хочу, но
+	 * не знаю когда»): it stands in a list ordered by importance (`sortOrder`) and asks for nothing a month until it
+	 * is given a month
+	 */
+	kind: 'yearly' | 'once' | 'someday';
+	/** yearly: «02»; once: «2027-06»; someday: «» */
 	due: string;
 	amountExpr: string | null;
 	amount: number;
@@ -28,7 +33,11 @@ export interface Goal {
 export const monthsBetween = (from: string, to: string) => (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5)) - Number(from.slice(5));
 
 /** The month the goal is due next, seen from `now`: a yearly one — its first occurrence not paid yet */
+/** with a month of its own — it takes part in the months ahead and in what is set aside monthly */
+export const dated = (g: Pick<Goal, 'kind'>) => g.kind !== 'someday';
+
 export function nextDue(g: Goal, now: string): string {
+	if (g.kind === 'someday') return '';
 	if (g.kind === 'once') return g.due;
 	let m = `${now.slice(0, 4)}-${g.due}`;
 	// this year's occurrence already behind and paid (or never tracked) — the next year's
@@ -57,6 +66,8 @@ export interface GoalPlan {
  * whole rest is needed now.
  */
 export function planOf(g: Goal, now: string): GoalPlan {
+	// no date — no contributions asked for: only what is still missing is known
+	if (g.kind === 'someday') return { goal: g, due: '', monthsLeft: 9999, need: Math.max(0, g.amount - g.saved), now: 0, monthly: 0, savedThisMonth: false };
 	const due = nextDue(g, now);
 	const monthsLeft = monthsBetween(now, due);
 	const need = Math.max(0, g.amount - g.saved);
@@ -74,7 +85,7 @@ export interface AheadMonth {
 
 /** The months ahead, `count` of them from `now`, each with what falls due in it (a yearly goal — once) */
 export function ahead(goals: Goal[], now: string, count = 12): AheadMonth[] {
-	const plans = goals.filter((g) => !g.done).map((g) => planOf(g, now));
+	const plans = goals.filter((g) => !g.done && dated(g)).map((g) => planOf(g, now));
 	return Array.from({ length: count }, (_, i) => {
 		const month = addMonths(now, i);
 		// what is overdue stands in the current month: it is needed now
@@ -98,7 +109,7 @@ export interface GoalsTotal {
 }
 
 export function goalsTotal(goals: Goal[], now: string): GoalsTotal {
-	const open = goals.filter((g) => !g.done).map((g) => planOf(g, now));
+	const open = goals.filter((g) => !g.done && dated(g)).map((g) => planOf(g, now));
 	const year = ahead(goals, now, 12).reduce((s, m) => s + m.total, 0);
 	return {
 		now: open.reduce((s, p) => s + p.now, 0),
@@ -113,7 +124,7 @@ export function goalsTotal(goals: Goal[], now: string): GoalsTotal {
 /** After the month's contribution is set aside: each open goal's `saved` grows by its «now» */
 export function contribute(goals: Goal[], now: string): { id: number; saved: number }[] {
 	return goals
-		.filter((g) => !g.done)
+		.filter((g) => !g.done && dated(g))
 		.map((g) => planOf(g, now))
 		.filter((p) => !p.savedThisMonth)
 		.map((p) => ({ id: p.goal.id, saved: p.goal.saved + p.now }));

@@ -61,9 +61,10 @@ export function saveGoal(db: Database.Database, b: Record<string, unknown>): num
 	}
 	const kind = (b.kind ?? cur?.kind) as string;
 	if (!cur || b.kind !== undefined || b.due !== undefined) {
-		if (kind !== 'yearly' && kind !== 'once') throw new InputError('Каждый год или один раз');
-		const due = String(b.due ?? cur?.due ?? '');
-		if (kind === 'yearly' ? !/^(0[1-9]|1[0-2])$/.test(due) : !isMonth(due)) throw new InputError('Нужен месяц');
+		if (kind !== 'yearly' && kind !== 'once' && kind !== 'someday') throw new InputError('Каждый год, один раз или без даты');
+		// «без даты» has no month; one given a month again takes it from the request, not from what it had
+		const due = kind === 'someday' ? '' : String(b.due ?? (cur?.kind === kind ? cur.due : ''));
+		if (kind === 'yearly' ? !/^(0[1-9]|1[0-2])$/.test(due) : kind === 'once' ? !isMonth(due) : false) throw new InputError('Нужен месяц');
 		set.kind = kind;
 		set.due = due;
 	}
@@ -101,8 +102,23 @@ export function payGoal(db: Database.Database, id: unknown, now: string) {
 	const r = db.prepare(`${GOAL} where id = ?`).get(id) as Raw | undefined;
 	if (!r) throw new InputError('Расход не найден');
 	const g = goal(r);
-	if (g.kind === 'once') db.prepare(`update goals set done_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`).run(g.id);
+	if (g.kind !== 'yearly') db.prepare(`update goals set done_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`).run(g.id);
 	else db.prepare('update goals set paid_through = ?, saved = ?, saved_expr = null, saved_month = null where id = ?').run(nextDue(g, now), Math.max(0, g.saved - g.amount), g.id);
+}
+
+/**
+ * The order of importance of the expenses without a date (5.12.2026): the list comes as dragged — the first is the
+ * most wanted. Their places among all the expenses are kept, only dealt out anew.
+ */
+export function orderGoals(db: Database.Database, ids: unknown) {
+	const list = Array.isArray(ids) ? [...new Set(ids.filter((x): x is number => Number.isInteger(x)))] : [];
+	if (!list.length) return;
+	const rows = db.prepare(`select id, sort_order as n from goals where id in (${list.map(() => '?').join(',')})`).all(...list) as { id: number; n: number }[];
+	if (rows.length !== list.length) throw new InputError('Расход не найден');
+	const places = rows.map((r) => r.n).sort((a, b) => a - b);
+	for (let i = 1; i < places.length; i++) if (places[i] <= places[i - 1]) places[i] = places[i - 1] + 1;
+	const put = db.prepare('update goals set sort_order = ? where id = ?');
+	db.transaction(() => list.forEach((id, i) => put.run(places[i], id)))();
 }
 
 export function deleteGoal(db: Database.Database, id: unknown) {
