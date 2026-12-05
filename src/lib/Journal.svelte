@@ -2,6 +2,10 @@
 	import Banknote from '@lucide/svelte/icons/banknote';
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import { openDiary } from './diary.svelte.js';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import { foldable } from './fold.js';
 	import Money from './Money.svelte';
@@ -27,6 +31,8 @@
 	}
 	let { expenses, categories, people, only, locked, onOnly, onEdit, onAdd }: Props = $props();
 	let all = $state(false);
+	/** the expense whose «⋯» is open */
+	let menu = $state<number | null>(null);
 
 	const name = (id: number) => categories.find((c) => c.id === id)?.name ?? '';
 	const list = $derived(expenses.filter((e) => only === null || e.categoryId === only));
@@ -59,13 +65,21 @@
 		<ul>
 			{#each d.rows as e (e.id)}
 				{@const p = people.find((x) => x.id === e.personId)}
-				<li>
+				<li class="erow">
 					<button class="row" disabled={locked} onclick={() => onEdit(e)} aria-label="{name(e.categoryId)}: {e.amount / 100}">
 						<span class="dot" style:--c={p?.tint} title={p?.name}></span>
 						<span class="what"><span class="cat">{name(e.categoryId)}</span>{#if e.note}<span class="memo">{e.note}</span>{/if}</span>
 						{#if e.cash}<span class="cash" title={t('exp.cash')}><Banknote size={15} /></span>{/if}
 						<span class="sum"><Money value={e.amount} /></span>
 					</button>
+					<!-- owner 5.12.2026: «расходы тоже имеют три точки с возможностью добавить в дневник с написанием комментария» -->
+					<button class="dots" aria-label="{t('future.more')}: {name(e.categoryId)}" title={t('future.more')} aria-expanded={menu === e.id} onclick={() => (menu = menu === e.id ? null : e.id)}><Ellipsis size={18} /></button>
+					{#if menu === e.id}
+						<div class="emenu">
+							<button onclick={() => ((menu = null), openDiary({ kind: 'check', subject: `expense:${e.id}`, label: `${e.note || name(e.categoryId)} · ${(e.amount / 100).toLocaleString(i18n.locale)} · ${e.date.slice(8)}.${e.date.slice(5, 7)}`, personId: e.personId }))}><NotebookPen size={16} /> {t('diary.toDiary')}</button>
+							{#if !locked}<button onclick={() => ((menu = null), onEdit(e))}><Pencil size={16} /> {t('goal.edit')}</button>{/if}
+						</div>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -194,5 +208,47 @@
 		border-color: transparent;
 		color: var(--muted);
 		text-decoration: underline;
+	}
+	/* an expense's row with its «⋯» beside it and what the «⋯» offers under it */
+	.erow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+	}
+	.erow .row {
+		flex: 1;
+		min-width: 0;
+	}
+	.dots {
+		flex: none;
+		display: inline-grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.emenu {
+		flex-basis: 100%;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		padding: 2px 0 10px;
+	}
+	.emenu button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 34px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
+		color: inherit;
+		font-size: 14px;
+		cursor: pointer;
 	}
 </style>

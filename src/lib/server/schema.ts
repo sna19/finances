@@ -336,6 +336,36 @@ export const comments = sqliteTable('comments', {
 	updatedAt: now()
 });
 
+/**
+ * The diary (5.12.2026, owner: «сделай точно такой же дневник, как в инвестициях; дневник на первом месте; личные
+ * записи, или расход / категория / группа, которую нужно рассмотреть, проверить или решить»). An entry is a few words
+ * of one's own; it may be about a thing of the budget (`subject`) and may be something to come back to — then it
+ * stays open until it is marked done. An answer continues the entry's thread.
+ */
+export const diaryEntries = sqliteTable(
+	'diary_entries',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		createdAt: now(),
+		updatedAt: text(),
+		/** whose word it is; null — the family's */
+		personId: integer().references(() => people.id),
+		/** note — a thought; review | check | decide — to come back to, open until done */
+		kind: text().notNull().default('note'),
+		/** a few plain tags (lib/rich.ts) */
+		body: text().notNull(),
+		/** what it is about: «category:12», «expense:340», «goal:7», «month:2026-12»; null — personal */
+		subject: text(),
+		/** the subject's name as it was when written: the thing may be renamed or removed later */
+		subjectLabel: text(),
+		/** an answer: the entry it continues */
+		parentId: integer(),
+		doneAt: text(),
+		archivedAt: text()
+	},
+	(t) => [index('diary_parent').on(t.parentId), index('diary_subject').on(t.subject)]
+);
+
 /** The family's own settings, key → value (JSON): how the shared expenses are split, and what comes later */
 export const settings = sqliteTable('settings', {
 	key: text().primaryKey(),

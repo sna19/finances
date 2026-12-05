@@ -1,7 +1,7 @@
 {
 	"name": "Финансы",
 	"short_name": "Финансы",
-	"start_url": "/",
+	"start_url": "/diary",
 	"scope": "/",
 	"display": "standalone",
 	"background_color": "#f5f6f8",

@@ -6,6 +6,8 @@
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 	import Plane from '@lucide/svelte/icons/plane';
+	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import DiaryCompose from '#lib/DiaryCompose.svelte';
 	import { onMount } from 'svelte';
 	import { i18n, t } from '#lib/i18n.svelte.js';
 	import { ui } from '#lib/ui.svelte.js';
@@ -13,7 +15,14 @@
 	let { children } = $props();
 	// «this month» depends on the day the family's month starts: it is known before any screen opens
 	onMount(() => ui.init());
+	// a link of the diary leads to its month: «/categories?m=2026-11» opens the screen at that month
+	$effect(() => {
+		const m = page.url.searchParams.get('m');
+		if (ui.ready && m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m)) ui.month = m;
+	});
 	const tabs = $derived([
+		// owner 5.12.2026: «дневник на первом месте»
+		{ href: '/diary', label: t('nav.diary'), icon: NotebookPen, on: page.url.pathname.startsWith('/diary') },
 		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
 		{ href: '/categories', label: t('nav.frame'), icon: LayoutList, on: page.url.pathname.startsWith('/categories') },
 		{ href: '/future', label: t('nav.future'), icon: PiggyBank, on: page.url.pathname.startsWith('/future') },
@@ -25,7 +34,7 @@
 
 <div class="app">
 	<header class="top">
-		<a class="brand" href="/">{t('app.name')}</a>
+		<a class="brand" href="/diary">{t('app.name')}</a>
 		<nav aria-label={t('app.name')}>
 			{#each tabs as tab (tab.href)}
 				<a href={tab.href} class:on={tab.on} aria-label={tab.label} title={tab.label} aria-current={tab.on ? 'page' : undefined}><tab.icon size={18} /><span>{tab.label}</span></a>
@@ -37,6 +46,8 @@
 		</div>
 	</header>
 	<main>{#if ui.ready}{@render children()}{/if}</main>
+	<!-- one composer of the diary for every screen: an expense's «⋯», a future expense, the diary itself -->
+	<DiaryCompose />
 </div>
 
 <style>

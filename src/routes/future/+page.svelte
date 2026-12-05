@@ -13,6 +13,8 @@
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
+	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import { openDiary } from '#lib/diary.svelte.js';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
@@ -404,6 +406,7 @@
 									{/each}
 								</div>
 								<div class="wacts">
+									<button aria-label={t('diary.toDiary')} title={t('diary.toDiary')} onclick={() => ((menuFor = null), openDiary({ kind: 'decide', subject: `goal:${g.id}`, label: g.name, personId: g.personId }))}><NotebookPen size={16} /></button>
 									<button aria-label={t('goal.edit')} title={t('goal.edit')} onclick={() => ((menuFor = null), edit(g))}><Pencil size={16} /></button>
 									<button aria-label={t('goal.pay')} title={t('goal.pay')} onclick={() => act({ action: 'pay', id: g.id, now }).then(() => (menuFor = null))}><Check size={16} /></button>
 									<button class="danger" aria-label={t('goal.delete')} title={t('goal.delete')} onclick={() => act({ action: 'delete', id: g.id }).then(() => (menuFor = null))}><Trash2 size={16} /></button>
