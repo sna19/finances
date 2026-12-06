@@ -5,6 +5,8 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Check from '@lucide/svelte/icons/check';
+	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import BalanceRow from '#lib/BalanceRow.svelte';
 	import Money from '#lib/Money.svelte';
 	import LineRow from '#lib/LineRow.svelte';
@@ -35,6 +37,8 @@
 		lines: Line[];
 		months: string[];
 		source: string | null;
+		/** what each card of the month's statements charges */
+		bills?: { accountId: number; personId: number; card: string; amount: number }[];
 	}
 	let month = $state(ui.month);
 	let data = $state<Data | null>(null);
@@ -49,6 +53,39 @@
 	const person = (id: number | null) => data?.people.find((p) => p.id === id);
 	const firstRun = $derived(!!data && !data.accounts.length && !data.months.length);
 	const dark = $derived({ on: ui.dark });
+
+	/**
+	 * The cards' bills from the month's statements (the owner, 6.12.2026: «в тот момент когда я вставил реальные
+	 * карточки, мне нужно взять из них данные»): a card's line beside what its statement charges. A card with two lines
+	 * or more is not compared — which of them is the bill only the owner knows.
+	 */
+	const cardLines = (accountId: number) => (data?.lines ?? []).filter((l) => l.section === 'cards' && l.accountId === accountId);
+	const billOfLine = (l: Line) => {
+		if (l.section !== 'cards' || l.accountId === null || cardLines(l.accountId).length !== 1) return null;
+		return data?.bills?.find((b) => b.accountId === l.accountId)?.amount ?? null;
+	};
+	const bills = $derived(
+		(data?.bills ?? [])
+			.filter((b) => view === 'all' || b.personId === view)
+			.map((b) => {
+				const mine = cardLines(b.accountId);
+				return { ...b, name: data?.accounts.find((a) => a.id === b.accountId)?.name ?? `••${b.card}`, line: mine.length === 1 ? mine[0].amount : mine.length ? null : undefined, many: mine.length > 1 };
+			})
+	);
+	const billsOff = $derived(bills.filter((b) => !b.many && b.line !== b.amount));
+	let billsBusy = $state(false);
+	async function takeBills(accountId?: number) {
+		billsBusy = true;
+		try {
+			const r = await api('/api/lines', { action: 'bills', month, accountId });
+			data = r;
+			problem = null;
+		} catch (e) {
+			problem = (e as Error).message;
+		} finally {
+			billsBusy = false;
+		}
+	}
 
 	/**
 	 * How the month is laid out (owner 1.12.2026: «множество цифр, всё пересекается… дай несколько вариантов»): a
@@ -199,7 +236,7 @@
 	<ul class="lines">
 		{#each sectionOf(b, sec).rows as r (r.line.id + (r.mirror ? 'm' : ''))}
 			<div data-line={r.line.id} style="display: contents">
-				<BalanceRow row={r} {running} other={person(r.mirror ? r.line.personId : r.line.transferTo)?.name} onEdit={(patch) => edit(r.line.id, patch)} onMore={() => openMore(r.line)} />
+				<BalanceRow row={r} {running} other={person(r.mirror ? r.line.personId : r.line.transferTo)?.name} bill={r.mirror ? null : billOfLine(r.line)} onBill={() => takeBills(r.line.accountId ?? undefined)} onEdit={(patch) => edit(r.line.id, patch)} onMore={() => openMore(r.line)} />
 			</div>
 		{/each}
 	</ul>
@@ -395,6 +432,28 @@
 			<button class="primary" onclick={start}>{t('month.start')}</button>
 		</section>
 	{:else}
+		{#if bills.length}
+			<section class="card bills" use:foldable={'bal:bills'} aria-label={t('bills.title')}>
+				<header class="bh">
+					<h2><FileSpreadsheet size={18} /> {t('bills.title')} <HelpIcon topic="balance.bills" /></h2>
+					{#if billsOff.length}<button class="primary" disabled={billsBusy} onclick={() => takeBills()}>{t('bills.takeAll')} · {billsOff.length}</button>{:else}<span class="ok"><Check size={15} /> {t('bills.same')}</span>{/if}
+				</header>
+				<table class="btable">
+					<thead><tr><th>{t('bills.card')}</th><th class="n">{t('bills.inBalance')}</th><th class="n">{t('bills.inStatement')}</th><th class="n">{t('bills.diff')}</th></tr></thead>
+					<tbody>
+						{#each bills as b (b.accountId)}
+							<tr class:off={!b.many && b.line !== b.amount}>
+								<td><span class="dot" style:--c={tint(person(b.personId))}></span><bdi>{b.name}</bdi> <small class="num">••{b.card}</small></td>
+								<td class="n">{#if b.many}<small>{t('bills.many')}</small>{:else}<Money value={b.line ?? null} />{/if}</td>
+								<td class="n"><Money value={b.amount} /></td>
+								<td class="n">{#if !b.many && b.line !== b.amount}<Money value={b.amount - (b.line ?? 0)} sign />{:else if !b.many}<Check size={15} class="okc" />{/if}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+				<p class="muted small">{t('bills.hint')} <a href="/statements?m={month}">{t('stm.title')}</a></p>
+			</section>
+		{/if}
 		<div class="chooser" role="radiogroup" aria-label={t('layout.label')}>
 			<span class="clabel">{t('layout.label')} <HelpIcon topic="balance.layout" size={16} /></span>
 			{#each LAYOUTS as l (l)}<button role="radio" aria-checked={layout === l} class:on={layout === l} onclick={() => setLayout(l)}>{t(`layout.${l}` as Key)}</button>{/each}
@@ -1054,5 +1113,77 @@
 		background: none;
 		color: var(--down);
 		cursor: pointer;
+	}
+	/* the cards' bills of the month's statements against the balance's lines: one table, numbers in their columns */
+	.bills {
+		margin-bottom: 12px;
+	}
+	.bh {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.bh h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-size: 18px;
+	}
+	.bh .ok {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--up);
+		font-size: 14px;
+	}
+	.btable {
+		width: 100%;
+		margin-top: 10px;
+		border-collapse: collapse;
+		font-size: 14px;
+	}
+	.btable th {
+		padding: 4px 6px;
+		color: var(--muted);
+		font-size: 12px;
+		font-weight: 600;
+		text-align: start;
+	}
+	.btable td {
+		padding: 7px 6px;
+		border-top: 1px solid var(--line);
+	}
+	.btable .n {
+		/* figures keep their right edge in both languages: the decimal points stand under each other */
+		text-align: right;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+	/* the money reads left to right in Hebrew too: its column keeps the end edge */
+	.btable td.n :global(.money) {
+		direction: ltr;
+		unicode-bidi: isolate;
+	}
+	.btable tr.off td:last-child {
+		color: var(--down);
+		font-weight: 600;
+	}
+	.btable small {
+		color: var(--muted);
+	}
+	.btable .dot {
+		display: inline-block;
+		width: 8px;
+		height: 8px;
+		margin-inline-end: 6px;
+		border-radius: 50%;
+		background: var(--c);
+	}
+	.btable :global(.okc) {
+		color: var(--up);
+		vertical-align: middle;
 	}
 </style>

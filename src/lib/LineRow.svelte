@@ -43,7 +43,7 @@
 		<span class="amt ro num up">{fmt(row.value, i18n.locale, { sign: true })}</span>
 	{:else}
 		<span class="lwrap">
-			<input class="label" value={l.label} placeholder={t('line.label')} aria-label={t('line.label')} onchange={(e) => onEdit({ label: e.currentTarget.value })} />
+			<input class="label" dir="auto" value={l.label} placeholder={t('line.label')} aria-label={t('line.label')} onchange={(e) => onEdit({ label: e.currentTarget.value })} />
 			{#if l.transferTo !== null}<small class="tag">{t('line.to')} {other}</small>{/if}
 		</span>
 		<input

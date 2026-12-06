@@ -5,8 +5,8 @@ import { fingerprints, merchantKey, partKey, repeatKey } from '../import/keys.js
 import { matchRule, type Rule } from '../import/rules.js';
 import { boiUrl, parseBoi, rateOn } from '../import/rates.js';
 import { addMonths, budgetMonth, isMonth, periodOf } from '../money.js';
-import { OPEN_PARTS, THRESHOLDS, type CardSum, type Conflict, type FileInfo, type Future, type Part, type Preview, type Row, type Thresholds } from '../statements.js';
-import { getPeriod, InputError, listPeople } from './budget.js';
+import { billOf, OPEN_PARTS, THRESHOLDS, type CardSum, type Conflict, type FileInfo, type Future, type Part, type Preview, type Row, type Thresholds } from '../statements.js';
+import { addLine, editLine, getPeriod, InputError, listPeople } from './budget.js';
 import { listCategories } from './frame.js';
 import { refact } from './expenses.js';
 import { assertOpen, monthState } from './months.js';
@@ -581,3 +581,41 @@ export function screen(db: Database.Database, month: unknown) {
 	};
 }
 export type Screen = ReturnType<typeof screen>;
+
+/**
+ * What each card of the month's statements charges (the owner, 6.12.2026: «в тот момент когда я вставил реальные
+ * карточки, мне нужно взять из них данные… и баланс более точный»): the statement's own total when it says one, else
+ * the sum of its lines — for the cards whose account is known.
+ */
+export function cardBills(db: Database.Database, month: string): { accountId: number; personId: number; card: string; amount: number }[] {
+	if (!isMonth(month) || !importOf(db, month)) return [];
+	return preview(db, month)
+		.cards.filter((c) => c.accountId !== null && c.personId !== null && c.card !== null)
+		.map((c) => ({ accountId: c.accountId!, personId: c.personId!, card: c.card!, amount: billOf(c) }));
+}
+
+/**
+ * The month's balance takes the cards' bills from the statements: a card's line gets the bill as its sum; a card
+ * without a line gets one; a card with two lines or more is left alone (which of them — only the owner knows).
+ * `accountId` — one card only. Answers how many lines changed.
+ */
+export function takeBills(db: Database.Database, month: string, accountId?: number): number {
+	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
+	let n = 0;
+	db.transaction(() => {
+		for (const b of cardBills(db, month)) {
+			if (accountId !== undefined && b.accountId !== accountId) continue;
+			const mine = db.prepare(`select id, amount from lines where month = ? and section = 'cards' and account_id = ?`).all(month, b.accountId) as { id: number; amount: number | null }[];
+			const expr = (b.amount / 100).toFixed(2);
+			if (mine.length > 1 || mine[0]?.amount === b.amount) continue;
+			if (mine.length) editLine(db, mine[0].id, { expr });
+			else {
+				const name = (db.prepare('select name from accounts where id = ?').get(b.accountId) as { name: string }).name;
+				const l = addLine(db, { month, personId: b.personId, section: 'cards', label: name, expr });
+				db.prepare('update lines set account_id = ? where id = ?').run(b.accountId, l.id);
+			}
+			n++;
+		}
+	})();
+	return n;
+}

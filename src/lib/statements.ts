@@ -108,6 +108,9 @@ export interface CardSum {
 	line: number | null;
 }
 
+/** what a card charges in the month: the statement's own total when it says one, else its lines' sum */
+export const billOf = (c: Pick<CardSum, 'total' | 'sum'>) => c.total ?? c.sum;
+
 export interface Preview {
 	month: string;
 	period: { from: string; to: string };

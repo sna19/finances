@@ -99,6 +99,22 @@
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
+	/*
+	 * A name in the other language — Hebrew on the Russian screen, Russian on the Hebrew one (the owner: «чёткое
+	 * выравнивание букв и цифр»): it reads in its own direction, cut at its own end, but stands at the edge of its
+	 * column like every other name there.
+	 */
+	:global(.bidi) {
+		unicode-bidi: plaintext;
+		text-align: match-parent;
+	}
+	/* a field does not take its parent's edge by itself: the screen's language gives it */
+	:global(html:not([dir='rtl']) input[dir='auto']) {
+		text-align: left;
+	}
+	:global(html[dir='rtl'] input[dir='auto']) {
+		text-align: right;
+	}
 	/* a section folded to its heading (lib/fold.ts): the arrow at the heading's start, the rest out of sight */
 	:global(.foldbtn) {
 		display: inline-flex;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Check from '@lucide/svelte/icons/check';
 	import type { Row } from './balance.js';
 	import Money from './Money.svelte';
 	import MoneyInput from './MoneyInput.svelte';
@@ -16,24 +17,33 @@
 		running?: boolean;
 		onEdit: (patch: { label?: string; expr?: string; note?: string }) => Promise<string | null>;
 		onMore: () => void;
+		/** a card's line: what the month's statement charges (null — no statement, or it cannot be told) */
+		bill?: number | null;
+		onBill?: () => void;
 	}
-	let { row, other = '', running = false, onEdit, onMore }: Props = $props();
+	let { row, other = '', running = false, onEdit, onMore, bill = null, onBill }: Props = $props();
 	const l = $derived(row.line);
 </script>
 
 <li class="row" class:running class:mirror={row.mirror}>
 	{#if row.mirror}
-		<span class="label ro"><span class="txt">{l.label || '—'}</span><small class="tag">{t('line.from')} {other}</small></span>
+		<span class="label ro"><bdi class="txt">{l.label || '—'}</bdi><small class="tag">{t('line.from')} {other}</small></span>
 		<Comment text={l.note} readonly><span class="amt ro"><Money value={row.value} sign tone /></span></Comment>
 	{:else}
 		<span class="lwrap">
-			<input class="label" value={l.label} placeholder={t('line.label')} aria-label={t('line.label')} onchange={(e) => onEdit({ label: e.currentTarget.value })} />
+			<input class="label" dir="auto" value={l.label} placeholder={t('line.label')} aria-label={t('line.label')} onchange={(e) => onEdit({ label: e.currentTarget.value })} />
 			{#if l.transferTo !== null}<small class="tag">{t('line.to')} {other}</small>{/if}
 		</span>
 		<Comment text={l.note} onSave={(note) => onEdit({ note })}><MoneyInput value={l.amount} expr={l.expr} label="{t('line.amount')}: {l.label}" col="balance" onCommit={(expr) => onEdit({ expr })} /></Comment>
 	{/if}
 	{#if running}<span class="run"><Money value={row.running} tone={row.running < 0} /></span>{/if}
 	{#if row.mirror}<span class="more"></span>{:else}<button class="more" aria-label="{t('line.more')}: {l.label}" onclick={onMore}><Ellipsis size={16} /></button>{/if}
+	{#if bill !== null}
+		<span class="bill" class:same={bill === l.amount}>
+			{#if bill === l.amount}<Check size={13} /> {t('bills.match')}
+			{:else}{t('bills.inStatement')}: <Money value={bill} />{#if onBill}<button onclick={onBill}>{t('bills.take')}</button>{/if}{/if}
+		</span>
+	{/if}
 </li>
 
 <style>
@@ -121,6 +131,32 @@
 		background: none;
 		color: var(--muted);
 		opacity: 0.7;
+		cursor: pointer;
+	}
+	/* a card's line under it: what the statement charges, and «take it» */
+	.bill {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 6px;
+		padding: 0 0 6px;
+		padding-inline-end: 32px;
+		color: var(--down);
+		font-size: 12px;
+	}
+	.bill.same {
+		color: var(--up);
+	}
+	.bill button {
+		min-height: 26px;
+		padding: 0 10px;
+		border: 1px solid currentColor;
+		border-radius: 999px;
+		background: none;
+		color: inherit;
+		font-size: 12px;
+		font-weight: 600;
 		cursor: pointer;
 	}
 </style>

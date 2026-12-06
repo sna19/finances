@@ -27,7 +27,7 @@
 	import { fmt, isMonth } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { count, i18n, monthName, t } from '#lib/i18n.svelte.js';
-	import type { Row } from '#lib/statements.js';
+	import { billOf, type Row } from '#lib/statements.js';
 	import type { Screen } from '#lib/server/statements.js';
 	import type { Mapping } from '#lib/import/statement.js';
 
@@ -167,6 +167,18 @@
 		}
 	});
 
+	/** the card's bill into the month's balance: its card line gets what the statement charges */
+	async function toBalance(accountId: number) {
+		busy = true;
+		try {
+			await api('/api/lines', { action: 'bills', month, accountId });
+			await load();
+		} catch (e) {
+			problem = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 	async function write() {
 		const n = data?.ready.n ?? 0;
 		const sum = data?.ready.sum ?? 0;
@@ -267,9 +279,12 @@
 					<span class="csum"><Money value={c.sum} /><small>{count(c.n, 'stm.ops')}</small></span>
 					<span class="check">
 						{#if c.total !== null && c.total !== c.sum}<small class="warn">{t('stm.card.total')}: {fmt(c.total, i18n.locale)}</small>{/if}
-						{#if c.line !== null}
-							{#if c.line === c.sum}<small class="ok"><Check size={13} /> {t('stm.card.match')}</small>
-							{:else}<small class="warn">{t('stm.card.diff')}: {fmt(c.line - c.sum, i18n.locale, { sign: true })}</small>{/if}
+						{#if c.accountId !== null}
+							{#if c.line === billOf(c)}<small class="ok"><Check size={13} /> {t('stm.card.match')}</small>
+							{:else}
+								{#if c.line !== null}<small class="warn">{t('stm.card.diff')}: {fmt(c.line - billOf(c), i18n.locale, { sign: true })}</small>{/if}
+								<button class="tobal" disabled={busy} onclick={() => toBalance(c.accountId!)}>{t('stm.card.toBalance')}</button>
+							{/if}
 						{/if}
 					</span>
 				</div>
@@ -936,5 +951,15 @@
 	}
 	.note {
 		color: var(--muted);
+	}
+	.tobal {
+		min-height: 28px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
 	}
 </style>

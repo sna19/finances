@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { statementA, statementB, statementC } from '../import/fixtures.js';
 import { openDb } from './db.js';
-import { InputError, listPeople, saveAccount, setPeriod } from './budget.js';
+import { addLine, editLine, InputError, listPeople, monthLines, saveAccount, setPeriod } from './budget.js';
 import { saveCategory } from './frame.js';
 import { listExpenses, moveExpenses, saveExpense } from './expenses.js';
 import { closeMonth } from './months.js';
-import { addFile, decide, decideMany, preview, setCard, setRow, undo, write, type Fetch } from './statements.js';
+import { addFile, cardBills, decide, decideMany, preview, setCard, setRow, takeBills, undo, write, type Fetch } from './statements.js';
 
 /** the Bank of Israel, as the tests have it: a dollar is 3.70 on every working day of November and December */
 const boi: Fetch = async () => {
@@ -97,6 +97,26 @@ describe('the month\'s statements', () => {
 		p = preview(db, '2026-11');
 		expect(p.rows.find((r) => r.id === lines[0].id)).toMatchObject({ where: 'month', categoryId: c.gifts });
 		expect(p.rows.find((r) => r.id === lines[1].id)).toMatchObject({ where: 'decide' });
+	});
+
+	it('the balance takes the cards\' bills from the statements: a line made or set, one already right or two of a card left alone', async () => {
+		const { db, b } = setup();
+		setCard(db, { card: '2222', name: 'Карта Б', personId: b.id });
+		await addFile(db, '2026-11', 'b.xlsx', statementB('2222', '10/12/2026'), boi);
+		const [bill] = cardBills(db, '2026-11');
+		expect(bill).toMatchObject({ card: '2222', personId: b.id });
+		expect(bill.amount).toBe(preview(db, '2026-11').cards[0].total);
+		const cards = () => monthLines(db, '2026-11').filter((l) => l.section === 'cards');
+		expect(takeBills(db, '2026-11')).toBe(1);
+		expect(cards()).toMatchObject([{ accountId: bill.accountId, personId: b.id, label: 'Карта Б', amount: bill.amount }]);
+		expect(takeBills(db, '2026-11')).toBe(0);
+		editLine(db, cards()[0].id, { expr: '100' });
+		expect(takeBills(db, '2026-11', bill.accountId)).toBe(1);
+		expect(cards()[0].amount).toBe(bill.amount);
+		const second = addLine(db, { month: '2026-11', personId: b.id, section: 'cards', label: 'Карта Б, вторая', expr: '5' });
+		db.prepare('update lines set account_id = ? where id = ?').run(bill.accountId, second.id);
+		editLine(db, cards()[0].id, { expr: '100' });
+		expect(takeBills(db, '2026-11')).toBe(0);
 	});
 
 	it('several merchants at once: one category, a rule for each; an «ask always» one — for these lines only; or all skipped', async () => {

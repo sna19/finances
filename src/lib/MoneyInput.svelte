@@ -58,7 +58,7 @@
 		onblur={commit}
 		onkeydown={key}
 	/>
-	{#if !focused}<span class="show" aria-hidden="true">{#if value === null}<i>{placeholder}</i>{:else}<Money {value} />{/if}{#if isSum(expr)}<b class="sumdot" title="= {expr}"></b>{/if}</span>{/if}
+	{#if !focused}<span class="show" aria-hidden="true">{#if value === null}<i>—<small class="ghost">,00</small></i>{:else}<Money {value} />{/if}{#if isSum(expr)}<b class="sumdot" title="= {expr}"></b>{/if}</span>{/if}
 </span>
 
 <style>
@@ -111,6 +111,12 @@
 		font-style: normal;
 		font-weight: 400;
 		color: var(--muted);
+	}
+	/* nothing entered stands on the same edge as the shekels of the figures above and below it */
+	.ghost {
+		visibility: hidden;
+		font-size: 0.74em;
+		font-weight: 500;
 	}
 	/* a sum of several («330+300»): a small mark, the parts are in the field once it is entered */
 	.sumdot {

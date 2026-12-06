@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { fmt, isSum } from './money.js';
-	import { i18n } from './i18n.svelte.js';
+	import Money from './Money.svelte';
+	import { isSum } from './money.js';
 
 	/**
-	 * An amount typed as in the spreadsheet: a number or a sum («330+300»). At rest the field shows the value;
-	 * entered, it shows what was typed. Enter goes down its column (`col`).
+	 * An amount typed as in the spreadsheet: a number or a sum («330+300»). At rest it reads as money does everywhere
+	 * (Money: the agorot smaller, always two places), so a column lines up on its decimal point in both languages —
+	 * nothing entered stands on the shekels' edge too; entered, it shows what was typed. Enter goes down its column.
 	 */
 	interface Props {
 		value: number | null;
@@ -37,6 +38,7 @@
 	}
 </script>
 
+<span class="ai" class:quiet class:focused>
 <input
 	class="num"
 	class:bad={!!error}
@@ -46,11 +48,10 @@
 	data-col={col}
 	inputmode="text"
 	autocomplete="off"
-	placeholder="—"
 	aria-label={label}
 	aria-invalid={!!error}
 	title={error ?? (locked ? lockedHint : isSum(expr) ? `= ${expr}` : undefined)}
-	value={focused ? draft : fmt(value, i18n.locale)}
+	value={focused ? draft : ''}
 	onfocus={(e) => {
 		if (locked) return;
 		draft = expr ?? '';
@@ -62,8 +63,41 @@
 	onblur={() => !locked && focused && commit()}
 	onkeydown={key}
 />
+{#if !focused}<span class="show" aria-hidden="true">{#if value === null}<i>—<small class="ghost">,00</small></i>{:else}<Money {value} />{/if}</span>{/if}
+</span>
 
 <style>
+	.ai {
+		position: relative;
+		display: block;
+		min-width: 0;
+	}
+	.show {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		padding: 0 7px;
+		direction: ltr;
+		font-weight: 600;
+		pointer-events: none;
+		white-space: nowrap;
+		overflow: hidden;
+	}
+	.quiet .show {
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.show i {
+		font-style: normal;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.ghost {
+		visibility: hidden;
+		font-size: 0.74em;
+	}
 	input {
 		box-sizing: border-box;
 		width: 100%;

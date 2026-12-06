@@ -31,6 +31,9 @@
 	import AmountInput from '#lib/AmountInput.svelte';
 	import MonthCard from '#lib/MonthCard.svelte';
 	import ExpenseSheet from '#lib/ExpenseSheet.svelte';
+	import FrameSummary from '#lib/FrameSummary.svelte';
+	import Table2 from '@lucide/svelte/icons/table-2';
+	import ListTree from '@lucide/svelte/icons/list-tree';
 	import Journal from '#lib/Journal.svelte';
 	import RichText from '#lib/RichText.svelte';
 	import { cleanRich } from '#lib/rich.js';
@@ -532,6 +535,20 @@
 			return (e as Error).message;
 		}
 	}
+	/** how the month's categories are seen: the table to type into, or the summary to read through together */
+	const FV_KEY = 'finances-frame-view';
+	let frameView = $state<'table' | 'summary'>('table');
+	onMount(() => {
+		if (localStorage.getItem(FV_KEY) === 'summary') frameView = 'summary';
+	});
+	function setFrameView(v: 'table' | 'summary') {
+		frameView = v;
+		try {
+			localStorage.setItem(FV_KEY, v);
+		} catch {
+			/* a private window keeps nothing */
+		}
+	}
 	function showRecords(catId: number) {
 		journalOnly = catId;
 		document.getElementById('journal')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -702,12 +719,12 @@
 							<span class="ncell">
 								{@render lead(gr)}
 								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
-								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
+								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" dir="auto" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
 								{@render whomMark(gr)}
 							</span>
-							<span class="r num">{fmt(g.plan, i18n.locale)}</span>
-							<span class="r num">{fmt(g.fact, i18n.locale)}</span>
-							<span class="r num left {sign(g.plan - g.fact)}">{g.plan || g.fact ? fmt(g.plan - g.fact, i18n.locale, { sign: true }) : ''}</span>
+							<span class="r num"><Money value={g.plan} /></span>
+							<span class="r num"><Money value={g.fact} /></span>
+							<span class="r num left {sign(g.plan - g.fact)}">{#if g.plan || g.fact}<Money value={g.plan - g.fact} sign />{/if}</span>
 							<span class="gtools">
 								<button class="icon gadd" aria-label="{t('cat.add')}: {gr.name}" onclick={() => addCategory(f.personId, gr.id)}><Plus size={16} /></button>
 								<button class="icon" aria-label="{t('cat.more')}: {gr.name}" onclick={() => (more = gr)}><Ellipsis size={16} /></button>
@@ -721,15 +738,15 @@
 							<span class="ncell">
 								{@render lead(r.cat)}
 								{@render disc(r.cat)}
-								<Comment text={comments.map[catKey(r.cat.id)]} onSave={(x) => saveComment(catKey(r.cat.id), x)}><input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} /></Comment>
+								<Comment text={comments.map[catKey(r.cat.id)]} onSave={(x) => saveComment(catKey(r.cat.id), x)}><input class="name" dir="auto" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} /></Comment>
 								{@render whomMark(r.cat)}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
 								{@render marks(r.cat, f.personId)}
 							</span>
 							<span class="pcw" class:chg={changedPlan(r.cell)} title={wasHint(r.cell)}><Comment text={comments.map[kp]} onSave={(x) => saveComment(kp, x)}><AmountInput quiet locked={planLocked} lockedHint={lockHint} col="plan-{f.personId}" label="{t('frame.plan')}: {r.cat.name}" value={r.cell?.plan ?? null} expr={r.cell?.planExpr ?? null} onCommit={(x) => setCell(f.personId, r.cat.id, { planExpr: x })} /></Comment></span>
 							<Comment text={comments.map[kf]} onSave={(x) => saveComment(kf, x)}><AmountInput locked={monthClosed} lockedHint={lockHint} col="fact-{f.personId}" label="{t('frame.fact')}: {r.cat.name}" value={r.cell?.fact ?? null} expr={factExpr(r.cat.id, f.personId, r.cell)} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment>
-							<span class="r num left {sign(r.left)}">{r.plan || r.fact ? fmt(r.left, i18n.locale, { sign: true }) : ''}</span>
-							<span class="r num run">{r.fact ? fmt(r.runningFact, i18n.locale) : ''}</span>
+							<span class="r num left {sign(r.left)}">{#if r.plan || r.fact}<Money value={r.left} sign />{/if}</span>
+							<span class="r num run">{#if r.fact}<Money value={r.runningFact} />{/if}</span>
 							<button class="icon" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
 						</div>
 						{#if openParts.includes(r.cat.id)}{@render parts(r.cat, [f.personId], 'grid')}{/if}
@@ -738,9 +755,9 @@
 			{/each}
 			<div class="grid total">
 				<span>{filtering ? t('filter.total') : t('frame.total')}</span>
-				<span class="r num">{fmt(f.plan, i18n.locale)}</span>
-				<span class="r num">{fmt(f.fact, i18n.locale)}</span>
-				<span class="r num left {sign(f.plan - f.fact)}">{fmt(f.plan - f.fact, i18n.locale, { sign: true })}</span>
+				<span class="r num"><Money value={f.plan} /></span>
+				<span class="r num"><Money value={f.fact} /></span>
+				<span class="r num left {sign(f.plan - f.fact)}"><Money value={f.plan - f.fact} sign /></span>
 				<span class="run"></span><span></span>
 			</div>
 			<div class="adds">
@@ -966,14 +983,14 @@
 				<span class="ncell ptag">#{tg}</span>
 				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'pc' : ''}><AmountInput quiet locked={planLocked} lockedHint={lockHint} col="tp-{pid}" label="{t('frame.plan')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.plan ?? null} expr={partCell(c.id, pid, tg)?.planExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { planExpr: x })} /></span>{/each}
 				{#each pids as pid (pid)}<span class={kind === 'bg' ? 'fc' : ''}><AmountInput locked={monthClosed} lockedHint={lockHint} col="tf-{pid}" label="{t('frame.fact')} #{tg}: {c.name}" value={partCell(c.id, pid, tg)?.fact ?? null} expr={partCell(c.id, pid, tg)?.factExpr ?? null} onCommit={(x) => setPart(pid, c.id, tg, { factExpr: x })} /></span>{/each}
-				{#if kind === 'bg'}<span class="r num tn">{fmt(pids.reduce((n, pid) => n + (partCell(c.id, pid, tg)?.[val] ?? 0), 0) || null, i18n.locale)}</span><span class="tw"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{:else}<span class="left"></span><span class="run"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{/if}
+				{#if kind === 'bg'}<span class="r num tn">{#if pids.reduce((n, pid) => n + (partCell(c.id, pid, tg)?.[val] ?? 0), 0)}<Money value={pids.reduce((n, pid) => n + (partCell(c.id, pid, tg)?.[val] ?? 0), 0)} />{/if}</span><span class="tw"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{:else}<span class="left"></span><span class="run"></span><button class="icon" aria-label="{t('line.delete')}: #{tg}" title={t('line.delete')} onclick={() => removePart(c.id, tg, pids)}><X size={14} /></button>{/if}
 			</div>
 		{/each}
 		{#if names.length && pids.some((pid) => rest(c.id, pid, 'plan') || rest(c.id, pid, 'fact'))}
 			<div class="{kind} prow restrow">
 				<span class="ncell ptag">{t('cat.untagged')}</span>
-				{#each pids as pid (pid)}<span class="r num {kind === 'bg' ? 'pc' : ''}">{rest(c.id, pid, 'plan') ? fmt(rest(c.id, pid, 'plan'), i18n.locale) : ''}</span>{/each}
-				{#each pids as pid (pid)}<span class="r num {kind === 'bg' ? 'fc' : ''}">{rest(c.id, pid, 'fact') ? fmt(rest(c.id, pid, 'fact'), i18n.locale) : ''}</span>{/each}
+				{#each pids as pid (pid)}<span class="r num {kind === 'bg' ? 'pc' : ''}">{#if rest(c.id, pid, 'plan')}<Money value={rest(c.id, pid, 'plan')} />{/if}</span>{/each}
+				{#each pids as pid (pid)}<span class="r num {kind === 'bg' ? 'fc' : ''}">{#if rest(c.id, pid, 'fact')}<Money value={rest(c.id, pid, 'fact')} />{/if}</span>{/each}
 				{#if kind === 'bg'}<span class="tn"></span><span class="tw"></span><span></span>{:else}<span class="left"></span><span class="run"></span><span></span>{/if}
 			</div>
 		{/if}
@@ -1019,13 +1036,13 @@
 							<span class="ncell">
 								{@render lead(gr)}
 								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
-								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
+								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" dir="auto" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
 								{@render whomMark(gr)}
 							</span>
-							{#each g.plan as x, i (i)}<span class="r num pc">{x ? fmt(x, i18n.locale) : ''}</span>{/each}
-							{#each g.fact as x, i (i)}<span class="r num fc">{x ? fmt(x, i18n.locale) : ''}</span>{/each}
-							<span class="r num tn">{fmt(sum(val === 'plan' ? g.plan : g.fact), i18n.locale)}</span>
-							<span class="r num tw {sign(sum(g.plan) - sum(g.fact))}">{sum(g.plan) || sum(g.fact) ? fmt(sum(g.plan) - sum(g.fact), i18n.locale, { sign: true }) : ''}</span>
+							{#each g.plan as x, i (i)}<span class="r num pc">{#if x}<Money value={x} />{/if}</span>{/each}
+							{#each g.fact as x, i (i)}<span class="r num fc">{#if x}<Money value={x} />{/if}</span>{/each}
+							<span class="r num tn"><Money value={sum(val === 'plan' ? g.plan : g.fact)} /></span>
+							<span class="r num tw {sign(sum(g.plan) - sum(g.fact))}">{#if sum(g.plan) || sum(g.fact)}<Money value={sum(g.plan) - sum(g.fact)} sign />{/if}</span>
 							<span class="gtools">
 								<button class="icon gadd" aria-label="{t('cat.add')}: {gr.name}" onclick={() => addCategory(frames[0].personId, gr.id)}><Plus size={16} /></button>
 								<button class="icon" aria-label="{t('cat.more')}: {gr.name}" onclick={() => (more = gr)}><Ellipsis size={16} /></button>
@@ -1039,7 +1056,7 @@
 							<span class="ncell">
 								{@render lead(r.cat)}
 								{@render disc(r.cat)}
-								<Comment text={comments.map[catKey(r.cat.id)]} onSave={(x) => saveComment(catKey(r.cat.id), x)}><input class="name" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} /></Comment>
+								<Comment text={comments.map[catKey(r.cat.id)]} onSave={(x) => saveComment(catKey(r.cat.id), x)}><input class="name" dir="auto" data-cat={r.cat.id} value={r.cat.name} maxlength="80" aria-label={t('frame.cat')} onchange={(e) => rename(r.cat, e.currentTarget.value)} /></Comment>
 								{@render whomMark(r.cat)}
 								{#if r.cat.every > 1}<span class="ev" title={t(`every.${r.cat.every}` as Key)}>1/{r.cat.every}{#if off(r.cat)} · {shortMonth(nextDueMonth(r.cat, ui.month))}{/if}</span>{/if}
 								{@render marks(r.cat, undefined)}
@@ -1052,8 +1069,8 @@
 								{@const k = cellKey(r.cat.id, f.personId, ui.month, 'fact')}
 								<span class="fc"><Comment text={comments.map[k]} onSave={(x) => saveComment(k, x)}><AmountInput locked={monthClosed} lockedHint={lockHint} col="fact-{f.personId}" label="{t('frame.fact')}, {person(f.personId)?.name}: {r.cat.name}" value={r.cells[i]?.cell?.fact ?? null} expr={factExpr(r.cat.id, f.personId, r.cells[i]?.cell)} onCommit={(x) => setCell(f.personId, r.cat.id, { factExpr: x })} /></Comment></span>
 							{/each}
-							<span class="r num tn">{sum(val === 'plan' ? plans : facts) ? fmt(sum(val === 'plan' ? plans : facts), i18n.locale) : ''}</span>
-							<span class="r num tw {sign(sum(plans) - sum(facts))}">{sum(plans) || sum(facts) ? fmt(sum(plans) - sum(facts), i18n.locale, { sign: true }) : ''}</span>
+							<span class="r num tn">{#if sum(val === 'plan' ? plans : facts)}<Money value={sum(val === 'plan' ? plans : facts)} />{/if}</span>
+							<span class="r num tw {sign(sum(plans) - sum(facts))}">{#if sum(plans) || sum(facts)}<Money value={sum(plans) - sum(facts)} sign />{/if}</span>
 							<span class="rtools">
 								{#if frames.length === 2 && sum(plans) > 0 && !hasPlanParts(r.cat.id) && !planLocked}<button class="icon half" class:even={halved(plans)} disabled={halved(plans)} aria-label="{t('cat.half')}: {r.cat.name}" title={halved(plans) ? t('cat.half.done') : t('cat.half')} onclick={() => act({ action: 'half', categoryId: r.cat.id })}>½</button>{/if}
 								<button class="icon more" aria-label="{t('cat.more')}: {r.cat.name}" onclick={() => (more = r.cat)}><Ellipsis size={16} /></button>
@@ -1065,10 +1082,10 @@
 			{/each}
 			<div class="bg total">
 				<span>{filtering ? t('filter.total') : t('frame.total')}</span>
-				{#each tframes as f (f.personId)}<span class="r num pc">{fmt(f.plan, i18n.locale)}</span>{/each}
-				{#each tframes as f (f.personId)}<span class="r num fc">{fmt(f.fact, i18n.locale)}</span>{/each}
-				<span class="r num tn">{fmt(sum(tframes.map((f) => (val === 'plan' ? f.plan : f.fact))), i18n.locale)}</span>
-				<span class="r num tw {sign(sum(tframes.map((f) => f.plan - f.fact)))}">{fmt(sum(tframes.map((f) => f.plan - f.fact)), i18n.locale, { sign: true })}</span>
+				{#each tframes as f (f.personId)}<span class="r num pc"><Money value={f.plan} /></span>{/each}
+				{#each tframes as f (f.personId)}<span class="r num fc"><Money value={f.fact} /></span>{/each}
+				<span class="r num tn"><Money value={sum(tframes.map((f) => (val === 'plan' ? f.plan : f.fact)))} /></span>
+				<span class="r num tw {sign(sum(tframes.map((f) => f.plan - f.fact)))}"><Money value={sum(tframes.map((f) => f.plan - f.fact))} sign /></span>
 				<span></span>
 			</div>
 			<div class="adds">
@@ -1132,7 +1149,7 @@
 				{/each}
 			</div>
 		{/if}
-		{@render tablebar()}
+		{#if frameView === 'table' || tplMode}{@render tablebar()}{/if}
 	{/if}
 	{#if !tplMode}
 	<section class="card inc" use:foldable={'cat:inc'}>
@@ -1145,7 +1162,7 @@
 				{#if shownPeople.length > 1}<p class="incwho"><span class="dot"></span>{p.name}</p>{/if}
 				{#each incomesOf(p.id) as l (l.id)}
 					<div class="irow">
-						<input class="name" data-income={l.id} value={l.label} maxlength="80" placeholder={t('frame.income.name')} aria-label={t('frame.income.name')} onchange={(e) => income({ action: 'edit', id: l.id, label: e.currentTarget.value }).then((err) => (problem = err))} />
+						<input class="name" dir="auto" data-income={l.id} value={l.label} maxlength="80" placeholder={t('frame.income.name')} aria-label={t('frame.income.name')} onchange={(e) => income({ action: 'edit', id: l.id, label: e.currentTarget.value }).then((err) => (problem = err))} />
 						<AmountInput col="inc-{p.id}" label="{t('frame.incomes')}: {l.label}" value={l.amount} expr={l.expr} onCommit={(x) => income({ action: 'edit', id: l.id, expr: x })} />
 						<button class="icon" aria-label="{t('line.delete')}: {l.label}" onclick={() => income({ action: 'delete', id: l.id }).then((err) => (problem = err))}><X size={14} /></button>
 					</div>
@@ -1200,7 +1217,16 @@
 		</section>
 	{/if}
 	{#if filtering && !(tframes[0]?.groups ?? []).some((g) => g.rows.some((r) => !skip(r.cat)))}<p class="note nomatch">{t('filter.none')}</p>{/if}
-	{#if ui.view === 'all' && frames.length > 1}
+	{#if data.categories.length && !tplMode}
+		<!-- the owner: «улучшить переходом таблицы в несколько видов просмотров… переход просмотров над таблицей» -->
+		<div class="fview" role="radiogroup" aria-label={t('sum.views')}>
+			<button role="radio" aria-checked={frameView === 'table'} class:on={frameView === 'table'} onclick={() => setFrameView('table')}><Table2 size={16} /> {t('sum.table')}</button>
+			<button role="radio" aria-checked={frameView === 'summary'} class:on={frameView === 'summary'} onclick={() => setFrameView('summary')}><ListTree size={16} /> {t('sum.view')}</button>
+		</div>
+	{/if}
+	{#if frameView === 'summary' && !tplMode}
+		<FrameSummary month={data.month} categories={data.categories} cells={data.cells} people={sheetPeople.filter((p) => ui.view === 'all' || p.id === ui.view)} onRecords={showRecords} hasRecords={(id) => records(id).length > 0} />
+	{:else if ui.view === 'all' && frames.length > 1}
 		{@render both()}
 	{:else}
 		<div class="blocks">
@@ -1209,7 +1235,7 @@
 	{/if}
 	{#if data.categories.length && !tplMode}
 		<!-- the journal's choice bar stays under the table's bar -->
-		<div class="jwrap" style:--bulk-top="{barH + 8}px">
+		<div class="jwrap" style:--bulk-top="{frameView === 'table' ? barH + 8 : 8}px">
 			<Journal expenses={shownExpenses} categories={data.categories} people={sheetPeople} only={journalOnly} locked={monthClosed} onOnly={(id) => (journalOnly = id)} onEdit={(e) => (expense = e)} onAdd={() => newExpense(journalOnly ?? undefined)} recent={recentCats} onMove={(ids, categoryId) => act({ action: 'expenseMove', ids, categoryId })} />
 		</div>
 		<!-- room under the last block: the button that writes an expense must not cover it -->
@@ -1824,8 +1850,9 @@
 		box-shadow: inset 0 0 0 2px var(--accent);
 	}
 	/* both together: the tree once, a column for each person's plan and each person's fact */
+	/* a wide screen gives the names their room: a category is read, not guessed from its first letters */
 	.bothb {
-		max-width: 740px;
+		max-width: 1040px;
 		box-sizing: border-box;
 	}
 	.bothb > header {
@@ -1968,6 +1995,33 @@
 	/* one bar for the table: it stays at the top of the screen while the table is scrolled */
 	.jwrap {
 		display: contents;
+	}
+	.fview {
+		display: inline-flex;
+		gap: 2px;
+		margin: 14px 0 10px;
+		padding: 2px;
+		border-radius: 10px;
+		background: var(--surface-2);
+	}
+	.fview button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 36px;
+		padding: 0 14px;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.fview button.on {
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 700;
+		box-shadow: 0 0 0 1px var(--line);
 	}
 	.tbar {
 		position: sticky;
