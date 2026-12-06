@@ -186,6 +186,12 @@
 		}
 		return act({ action: 'decide', key: rs[0].key, ...b });
 	};
+	/** a merchant of different kinds (bit: one transfer is a gift, another the rent): asked every time, each line alone */
+	const splitRows = (rs: Row[]) => async () => {
+		const err = await act({ action: 'decide', key: rs[0].key, categoryId: null, always: false, ask: true });
+		if (!err) toast = `${rs[0].merchant}: ${t('stm.split.done')}`;
+		return err;
+	};
 	const skipRows = (rs: Row[]) => async () => {
 		for (const r of rs) {
 			const err = await act({ action: 'row', id: r.id, decision: 'skip' });
@@ -469,7 +475,7 @@
 {/if}
 
 {#if deciding && data}
-	<DecideSheet rows={deciding.rows} single={deciding.single} categories={data.categories} recent={data.recent} onSave={saveDecision(deciding.rows, deciding.single)} onSkip={skipRows(deciding.rows)} onClose={() => (deciding = null)} />
+	<DecideSheet rows={deciding.rows} single={deciding.single} categories={data.categories} recent={data.recent} onSave={saveDecision(deciding.rows, deciding.single)} onSkip={skipRows(deciding.rows)} onSplit={!deciding.single && deciding.rows.length > 1 ? splitRows(deciding.rows) : undefined} onClose={() => (deciding = null)} />
 {/if}
 {#if wizard}
 	<Wizard file={wizard.file} sheet={wizard.sheet} sample={wizard.sample} onSave={saveFormat} onClose={() => (wizard = null)} />

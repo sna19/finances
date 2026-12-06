@@ -124,10 +124,14 @@
 		{#each buttons as c (c.id)}<button type="button" class:on={value === c.id} aria-pressed={value === c.id} onclick={() => onPick(c.id)}>{c.name}</button>{/each}
 	</div>
 {/if}
-<button type="button" class="field" aria-haspopup="dialog" aria-label="{label}: {current?.name ?? t('exp.pick')}" onclick={show}>
-	<span class:none={!current}>{current ? current.name : t('exp.pick')}{#if current && groupName(current)}<small>{` · ${groupName(current)}`}</small>{/if}</span>
-	<ChevronDown size={18} />
-</button>
+<div class="fieldrow">
+	<button type="button" class="field" aria-haspopup="dialog" aria-label="{label}: {current?.name ?? t('exp.pick')}" onclick={show}>
+		<span class:none={!current}>{current ? current.name : t('exp.pick')}{#if current && groupName(current)}<small>{` · ${groupName(current)}`}</small>{/if}</span>
+		<ChevronDown size={18} />
+	</button>
+	<!-- the owner: «если категории нету… хочу таковую быстро создать, чтобы не бегать» — one tap to the new one's form -->
+	<button type="button" class="icon" aria-haspopup="dialog" aria-label={t('pick.new')} title={t('pick.new')} onclick={() => show().then(startMaking)}><Plus size={18} /></button>
+</div>
 
 {#if open}
 	<div use:portal>
@@ -234,6 +238,14 @@
 		background: var(--text);
 		color: var(--bg);
 		font-weight: 600;
+	}
+	.fieldrow {
+		display: flex;
+		gap: 6px;
+	}
+	.fieldrow .field {
+		flex: 1;
+		min-width: 0;
 	}
 	.field {
 		box-sizing: border-box;

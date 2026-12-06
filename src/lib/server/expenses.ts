@@ -13,7 +13,30 @@ import { assertOpen } from './months.js';
 const SEL = `select id, month, date, category_id as categoryId, person_id as personId, amount_expr as amountExpr, amount, note, cash, source from expenses`;
 const row = (r: Omit<Expense, 'cash'> & { cash: number }): Expense => ({ ...r, cash: !!r.cash });
 
-export const listExpenses = (db: Database.Database, month: string): Expense[] => (db.prepare(`${SEL} where month = ? order by date desc, id desc`).all(month) as (Omit<Expense, 'cash'> & { cash: number })[]).map(row);
+/**
+ * The month's records, the latest first; a statement's record knows its card — the last four digits and the account's
+ * name (the owner: «фильтровать/группировать по кредиткам»)
+ */
+export const listExpenses = (db: Database.Database, month: string): Expense[] =>
+	(
+		db
+			.prepare(
+				`select e.id, e.month, e.date, e.category_id as categoryId, e.person_id as personId, e.amount_expr as amountExpr, e.amount, e.note, e.cash, e.source,
+					ir.card as card, (select a.name from accounts a where a.last4 = ir.card order by a.archived_at is not null, a.id limit 1) as cardName
+				from expenses e left join import_rows ir on ir.id = (select min(x.id) from import_rows x where x.expense_id = e.id)
+				where e.month = ? order by e.date desc, e.id desc`
+			)
+			.all(month) as (Omit<Expense, 'cash'> & { cash: number; card: string | null; cardName: string | null })[]
+	).map(({ card, cardName, ...r }) => ({ ...row(r), ...(card ? { card, cardName } : {}) }));
+
+/** Several records moved to one category at once (the journal's choice): each as if opened and saved */
+export function moveExpenses(db: Database.Database, ids: unknown, categoryId: unknown) {
+	const list = Array.isArray(ids) ? ids.map(Number).filter(Number.isInteger) : [];
+	if (!list.length) throw new InputError('Ничего не выбрано');
+	db.transaction(() => {
+		for (const id of list) saveExpense(db, { id, categoryId });
+	})();
+}
 
 /** The sum of a cell's records in the journal */
 export const entriesSum = (db: Database.Database, categoryId: number, personId: number, month: string): number =>

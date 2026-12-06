@@ -29,6 +29,9 @@ export interface Expense {
 	cash: boolean;
 	/** where the record came from: typed, a card's statement, the bank's standing order confirmed at the closing */
 	source?: 'manual' | 'statement' | 'bank';
+	/** a statement's record: its card's last four digits, and the name of the account they belong to */
+	card?: string;
+	cardName?: string | null;
 }
 
 /** What the month counts of a cell's plan: nothing of one switched off */

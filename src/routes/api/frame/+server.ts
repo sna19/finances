@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
-import { deleteExpense, saveExpense } from '#lib/server/expenses.js';
+import { deleteExpense, moveExpenses, saveExpense } from '#lib/server/expenses.js';
 import { approvePlan, closeMonth, guardMonth, reopenMonth, setMonthNote, unapprovePlan } from '#lib/server/months.js';
 import { deleteTemplate, renameTemplate, saveTemplate } from '#lib/server/templates.js';
 import { copyPlan, getFrame, monthCells, markShared, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, splitPlan, setCell, setSplit, setTagCell } from '#lib/server/frame.js';
@@ -19,7 +19,7 @@ export function GET({ url }) {
 /**
  * POST { action: cell (personId, categoryId) | copyPlan | category | merge (id, into) | order (ids) | remove (ids) | seed |
  * approve | unapprove | close (note) | reopen | note | expense (id?, categoryId, personId, amountExpr, date, note, cash) |
- * expenseDelete (id) | tplSave (name, from — answers with the new benchmark's frame) | tplRename (key, name) |
+ * expenseDelete (id) | expenseMove (ids, categoryId) | tplSave (name, from — answers with the new benchmark's frame) | tplRename (key, name) |
  * tplDelete (key), month, … } — answers with the month's frame again
  */
 export async function POST({ request }) {
@@ -50,6 +50,7 @@ export async function POST({ request }) {
 		else if (b.action === 'note') setMonthNote(db, b.month, b.note);
 		else if (b.action === 'expense') saveExpense(db, b);
 		else if (b.action === 'expenseDelete') deleteExpense(db, b.id);
+		else if (b.action === 'expenseMove') moveExpenses(db, b.ids, b.categoryId);
 		else error(400, 'unknown action');
 		return json(getFrame(db, b.month));
 	} catch (e) {

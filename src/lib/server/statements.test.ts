@@ -3,7 +3,7 @@ import { statementA, statementB, statementC } from '../import/fixtures.js';
 import { openDb } from './db.js';
 import { InputError, listPeople, saveAccount, setPeriod } from './budget.js';
 import { saveCategory } from './frame.js';
-import { listExpenses, saveExpense } from './expenses.js';
+import { listExpenses, moveExpenses, saveExpense } from './expenses.js';
 import { closeMonth } from './months.js';
 import { addFile, decide, decideMany, preview, setCard, setRow, undo, write, type Fetch } from './statements.js';
 
@@ -82,6 +82,23 @@ describe('the month\'s statements', () => {
 		expect(row(q, 'PAYPAL *STREAMFLIX')).toMatchObject({ where: 'decide', hint: c.subs });
 	});
 
+	it('a merchant of different kinds is taken apart: asked every time, each line answered alone', async () => {
+		const { db, c, cardA } = setup();
+		setCard(db, { card: '1111', accountId: cardA });
+		await addFile(db, '2026-11', 'a.xlsx', statementA(), boi);
+		const key = preview(db, '2026-11').rows.find((r) => r.merchant === 'חנות ניסיון')!.key;
+		decide(db, '2026-11', { key, categoryId: c.misc, always: true });
+		decide(db, '2026-11', { key, categoryId: null, always: false, ask: true });
+		let p = preview(db, '2026-11');
+		const lines = p.rows.filter((r) => r.merchant === 'חנות ניסיון');
+		expect(lines.length).toBeGreaterThan(1);
+		expect(lines.every((r) => r.where === 'decide' && r.ask && r.categoryId === null)).toBe(true);
+		setRow(db, '2026-11', { id: lines[0].id, categoryId: c.gifts });
+		p = preview(db, '2026-11');
+		expect(p.rows.find((r) => r.id === lines[0].id)).toMatchObject({ where: 'month', categoryId: c.gifts });
+		expect(p.rows.find((r) => r.id === lines[1].id)).toMatchObject({ where: 'decide' });
+	});
+
 	it('several merchants at once: one category, a rule for each; an «ask always» one — for these lines only; or all skipped', async () => {
 		const { db, b, c } = setup();
 		setCard(db, { card: '2222', name: 'Карта Б', personId: b.id });
@@ -126,6 +143,13 @@ describe('the month\'s statements', () => {
 		const spent = listExpenses(db, '2026-11');
 		expect(spent).toHaveLength(7);
 		expect(spent.find((e) => e.note?.startsWith('רהיטי'))).toMatchObject({ categoryId: c.home, personId: b.id, amount: 20000, note: 'רהיטי בדיה · 3/6' });
+		// the journal knows a statement's card; records picked move to another category at once, the facts follow
+		expect(spent[0]).toMatchObject({ card: '2222', cardName: 'Карта Б' });
+		const gifts = spent.filter((e) => e.categoryId === c.subs).map((e) => e.id);
+		moveExpenses(db, gifts, c.misc);
+		expect(listExpenses(db, '2026-11').filter((e) => e.categoryId === c.misc).map((e) => e.id).sort()).toEqual([...gifts].sort());
+		expect(db.prepare('select fact from category_months where category_id = ? and person_id = ? and month = ?').get(c.subs, b.id, '2026-11')).toBeUndefined();
+		expect(() => moveExpenses(db, [], c.misc)).toThrow(InputError);
 		expect((db.prepare('select fact from category_months where category_id = ? and person_id = ? and month = ?').get(c.food, b.id, '2026-11') as { fact: number }).fact).toBe(6100 + 102500);
 		expect(db.prepare(`select month, part_n as n from expected_payments where status = 'open' order by month`).all()).toEqual([
 			{ month: '2026-12', n: 4 },

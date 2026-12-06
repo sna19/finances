@@ -4,6 +4,7 @@
 	import Sheet from '../Sheet.svelte';
 	import HelpIcon from '../help/HelpIcon.svelte';
 	import Money from '../Money.svelte';
+	import Split from '@lucide/svelte/icons/split';
 	import type { Category } from '../frame.js';
 	import type { Row } from '../statements.js';
 	import { count, i18n, t } from '../i18n.svelte.js';
@@ -23,9 +24,11 @@
 		single: boolean;
 		onSave: (b: { categoryId: number; always: boolean; ask: boolean; note: string }) => Promise<string | null>;
 		onSkip: () => Promise<string | null>;
+		/** the lines are of different kinds (a bit transfer to one, to another): each is answered alone, now and in the months to come */
+		onSplit?: () => Promise<string | null>;
 		onClose: () => void;
 	}
-	let { rows, categories, recent, single, onSave, onSkip, onClose }: Props = $props();
+	let { rows, categories, recent, single, onSave, onSkip, onSplit, onClose }: Props = $props();
 
 	const first = untrack(() => rows[0]);
 	let categoryId = $state<number | null>(untrack(() => (single ? first.categoryId : null) ?? first.hint));
@@ -47,6 +50,13 @@
 		busy = false;
 		if (!problem) onClose();
 	}
+	async function split() {
+		if (!onSplit) return;
+		busy = true;
+		problem = await onSplit();
+		busy = false;
+		if (!problem) onClose();
+	}
 	async function skip() {
 		busy = true;
 		problem = await onSkip();
@@ -59,9 +69,12 @@
 	<p class="sum"><Money value={sum} />{#if first.note}<span> · {first.note}</span>{/if}</p>
 	{#if !single && rows.length > 1}
 		<ul class="lines">
-			{#each rows.slice(0, 6) as r (r.id)}<li><span class="num">{day(r.date, i18n.locale)}</span><Money value={r.amount ?? 0} /></li>{/each}
+			{#each rows.slice(0, 6) as r (r.id)}<li><span class="num">{day(r.date, i18n.locale)}</span>{#if r.note}<span class="rnote">{r.note}</span>{/if}<Money value={r.amount ?? 0} /></li>{/each}
 			{#if rows.length > 6}<li class="more">+{rows.length - 6}</li>{/if}
 		</ul>
+		{#if onSplit}
+			<button type="button" class="split" disabled={busy} onclick={split}><Split size={16} /> <span>{t('stm.split')}<small>{t('stm.split.hint')}</small></span></button>
+		{/if}
 	{/if}
 
 	<span class="lbl">{t('frame.cat')} <HelpIcon topic="statements.decide" size={15} /></span>
@@ -106,6 +119,32 @@
 	.lines li {
 		display: flex;
 		justify-content: space-between;
+		gap: 10px;
+	}
+	.rnote {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.split {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		padding: 8px 10px;
+		border: 1px dashed var(--line);
+		border-radius: 10px;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.split small {
+		display: block;
+		color: var(--muted);
+		font-size: 13px;
 	}
 	.lbl {
 		display: inline-flex;

@@ -1208,7 +1208,10 @@
 		</div>
 	{/if}
 	{#if data.categories.length && !tplMode}
-		<Journal expenses={shownExpenses} categories={data.categories} people={sheetPeople} only={journalOnly} locked={monthClosed} onOnly={(id) => (journalOnly = id)} onEdit={(e) => (expense = e)} onAdd={() => newExpense(journalOnly ?? undefined)} />
+		<!-- the journal's choice bar stays under the table's bar -->
+		<div class="jwrap" style:--bulk-top="{barH + 8}px">
+			<Journal expenses={shownExpenses} categories={data.categories} people={sheetPeople} only={journalOnly} locked={monthClosed} onOnly={(id) => (journalOnly = id)} onEdit={(e) => (expense = e)} onAdd={() => newExpense(journalOnly ?? undefined)} recent={recentCats} onMove={(ids, categoryId) => act({ action: 'expenseMove', ids, categoryId })} />
+		</div>
 		<!-- room under the last block: the button that writes an expense must not cover it -->
 		<div class="fabroom" aria-hidden="true"></div>
 		{#if !monthClosed}<button class="fab" aria-label={t('exp.fab')} title={t('exp.fab')} onclick={() => newExpense()}><Plus size={22} /><span>{t('exp.title')}</span></button>{/if}
@@ -1963,6 +1966,9 @@
 	}
 	/* the groups' names in one row that stays at the top: a tap leads to the group and opens it */
 	/* one bar for the table: it stays at the top of the screen while the table is scrolled */
+	.jwrap {
+		display: contents;
+	}
 	.tbar {
 		position: sticky;
 		top: 0;
