@@ -6,6 +6,7 @@ import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 import Plane from '@lucide/svelte/icons/plane';
 import ChartColumn from '@lucide/svelte/icons/chart-column';
+import FlaskConical from '@lucide/svelte/icons/flask-conical';
 import BookOpen from '@lucide/svelte/icons/book-open';
 import Settings from '@lucide/svelte/icons/settings';
 import { t } from './i18n.svelte.js';
@@ -28,6 +29,8 @@ export const NAV_ITEMS: NavItem[] = [
 	{ href: '/statements', icon: FileSpreadsheet, label: () => t('stm.title') },
 	{ href: '/trips', icon: Plane, label: () => t('nav.trips') },
 	{ href: '/report', icon: ChartColumn, label: () => t('nav.report') },
+	// 6.12.2026: the month without this or that, and with less of it — a screen of its own
+	{ href: '/sim', icon: FlaskConical, label: () => t('nav.sim') },
 	{ href: '/rules', icon: BookOpen, label: () => t('rules.title') },
 	{ href: '/settings', icon: Settings, label: () => t('nav.settings') }
 ];
