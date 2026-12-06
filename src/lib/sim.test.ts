@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanScenario, cutPlans, simulate, topParts } from './sim.js';
+import { categorySums, cleanScenario, cutPlans, factorOf, payments, simItems, simulate, sourceOf, topParts } from './sim.js';
 
 describe('the simulator', () => {
 	const rows = [
@@ -36,5 +36,58 @@ describe('the simulator', () => {
 			{ categoryId: 2, personId: 1, from: 61234, plan: 46000 },
 			{ categoryId: 2, personId: 2, from: 10000, plan: 8000 }
 		]);
+	});
+
+	// two cards charged to the common account; one paid a family expense from her own account
+	const ME = 1, HER = 2;
+	const FOOD = 5, TAX = 6, GIFT = 7, OUT = 8;
+	const expenses = [
+		{ id: 1, categoryId: FOOD, personId: ME, amount: 560000, date: '2026-11-12', note: null, cash: false, source: 'statement', card: '1111' },
+		{ id: 2, categoryId: GIFT, personId: ME, amount: 40000, date: '2026-11-13', note: 'Подарок', cash: false, source: 'statement', card: '1111', parts: [{ forPersonId: HER, other: null, amount: 40000, returned: false }] },
+		{ id: 3, categoryId: FOOD, personId: HER, amount: 400000, date: '2026-11-14', note: null, cash: false, source: 'statement', card: '2222' },
+		{ id: 4, categoryId: OUT, personId: HER, amount: 100000, date: '2026-11-15', note: 'Ужин', cash: false, source: 'statement', card: '2222', parts: [{ forPersonId: ME, other: null, amount: 50000, returned: true }] },
+		{ id: 5, categoryId: TAX, personId: HER, amount: 300000, date: '2026-11-20', note: 'Налог', cash: false, source: 'bank', parts: [{ forPersonId: ME, other: null, amount: 150000, returned: false }, { forPersonId: null, other: 'Третий', amount: 100000, returned: false }] },
+		{ id: 6, categoryId: OUT, personId: ME, amount: 20000, date: '2026-11-21', note: null, cash: true, source: 'manual', parts: [{ forPersonId: HER, other: null, amount: 10000, returned: true }] }
+	];
+	const cells = [
+		{ categoryId: FOOD, personId: ME, fact: 600000 },
+		{ categoryId: FOOD, personId: HER, fact: 400000 }
+	];
+	const cards = (s: string) => s === 'card:1111' || s === 'card:2222';
+
+	it('the month record by record: its source, and what was typed beside the records', () => {
+		const items = simItems(cells, expenses);
+		expect(items.map((x) => x.source)).toEqual(['card:1111', 'card:1111', 'card:2222', 'card:2222', 'bank', 'cash', 'other']);
+		expect(items.at(-1)).toMatchObject({ id: null, categoryId: FOOD, personId: ME, amount: 40000 });
+		expect(sourceOf({ cash: false, source: 'manual' })).toBe('other');
+		// as paid — whole to the payer; by whom — the parts moved, the third person's part left out
+		const all = () => true;
+		const both = new Set([ME, HER]);
+		expect(Object.fromEntries(categorySums(items, { mode: 'paid', on: all, people: both }))).toEqual({ [FOOD]: 1000000, [GIFT]: 40000, [OUT]: 120000, [TAX]: 300000 });
+		expect(Object.fromEntries(categorySums(items, { mode: 'whom', on: all, people: new Set([ME]) }))).toEqual({ [FOOD]: 600000, [OUT]: 60000, [TAX]: 150000 });
+		expect(Object.fromEntries(categorySums(items, { mode: 'paid', on: cards, people: both }))).toEqual({ [FOOD]: 960000, [GIFT]: 40000, [OUT]: 100000 });
+	});
+
+	it('who transfers how much to the common account: the parts settle it', () => {
+		const items = simItems(cells, expenses);
+		const p = payments(items, cards, [ME, HER]);
+		// she paid the tax from her account, half of it mine: I transfer that much more; her gift from my card — she
+		// transfers it; the dinner part I put in beforehand is not transferred again; the cash part paid back is gone
+		expect(p.people).toEqual([
+			{ personId: ME, paid: 600000, whom: 150000 + 50000 - 40000, already: 50000, transfer: 600000 + 160000 - 50000 },
+			{ personId: HER, paid: 500000, whom: -160000, already: 0, transfer: 340000 }
+		]);
+		expect(p.paid).toBe(1100000);
+		expect(p.transfer).toBe(1050000);
+		expect(p.flows.map((f) => [f.id, f.from, f.to, f.amount, f.inside, f.returned])).toEqual([
+			[5, HER, ME, 150000, false, false],
+			[4, HER, ME, 50000, true, true],
+			[2, ME, HER, 40000, true, false]
+		]);
+		// a month without the tax: its part moves nothing
+		const without = payments(items, cards, [ME, HER], factorOf({ out: [TAX], cut: {} }));
+		expect(without.people.map((x) => x.transfer)).toEqual([600000 + 10000 - 50000, 500000 - 10000]);
+		// food cut by half: the cards' charges are less
+		expect(payments(items, cards, [ME, HER], factorOf({ out: [], cut: { [FOOD]: 50 } })).paid).toBe(1100000 - 480000);
 	});
 });

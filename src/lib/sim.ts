@@ -94,3 +94,135 @@ export function cutPlans(cells: { categoryId: number; personId: number; fact: nu
 	}
 	return res;
 }
+
+// ── where the money came from, and who carries it (the owner 6.12.2026) ──────────────────────────────────────────
+/*
+ * «Две карточки привязаны к общему счёту, и оттуда снимаются деньги; зарплаты заходят на личные счета — каждый месяц
+ * мы должны перевести на общий счёт сумму, чтобы покрыть расходы карточек… второй человек периодически оплачивает расходы
+ * семьи, и это должно быть напополам… значит, я переведу больше… "за кого" берёт на себя роль балансировки». The
+ * month is read record by record: each knows its source (a card, the bank, cash, typed by hand) and its parts for
+ * someone else. The simulator may take only some sources; what each pays on them is then settled by the parts.
+ */
+
+export interface SimPart {
+	forPersonId: number | null;
+	other: string | null;
+	amount: number;
+	returned: boolean;
+}
+/** a record of the month, or what was typed into a cell beside its records (`id` null) */
+export interface SimItem {
+	id: number | null;
+	categoryId: number;
+	/** who paid */
+	personId: number;
+	/** card:<last4> | bank | cash | other */
+	source: string;
+	amount: number;
+	date: string | null;
+	note: string | null;
+	parts: SimPart[];
+}
+
+/** a record's source: its card, the bank's standing order, cash — or typed with no card */
+export const sourceOf = (e: { card?: string; source?: string; cash: boolean }) => (e.card ? `card:${e.card}` : e.source === 'bank' ? 'bank' : e.cash ? 'cash' : 'other');
+
+/** the month's records, and what each cell holds beyond them (typed by hand: no source but «other») */
+export function simItems(
+	cells: { categoryId: number; personId: number; fact: number | null }[],
+	expenses: { id: number; categoryId: number; personId: number; amount: number; date: string; note: string | null; cash: boolean; card?: string; source?: string; parts?: SimPart[] }[]
+): SimItem[] {
+	const items: SimItem[] = expenses.map((e) => ({ id: e.id, categoryId: e.categoryId, personId: e.personId, source: sourceOf(e), amount: e.amount, date: e.date, note: e.note, parts: e.parts ?? [] }));
+	for (const c of cells) {
+		const recs = expenses.filter((e) => e.categoryId === c.categoryId && e.personId === c.personId).reduce((n, e) => n + e.amount, 0);
+		const hand = (c.fact ?? recs) - recs;
+		if (hand) items.push({ id: null, categoryId: c.categoryId, personId: c.personId, source: 'other', amount: hand, date: null, note: null, parts: [] });
+	}
+	return items;
+}
+
+/**
+ * The categories' sums of the sources taken: as paid — whole to the payer; by whom it was for — the parts moved to
+ * the other of the two, and a part for someone outside the budget left out (as `assignParts` does with the cells).
+ */
+export function categorySums(items: SimItem[], o: { mode: 'paid' | 'whom'; on: (source: string) => boolean; people: Set<number> }): Map<number, number> {
+	const out = new Map<number, number>();
+	const add = (cat: number, pid: number, a: number) => {
+		if (a && o.people.has(pid)) out.set(cat, (out.get(cat) ?? 0) + a);
+	};
+	for (const it of items) {
+		if (!o.on(it.source)) continue;
+		if (o.mode === 'paid') {
+			add(it.categoryId, it.personId, it.amount);
+			continue;
+		}
+		add(it.categoryId, it.personId, it.amount - it.parts.reduce((n, p) => n + p.amount, 0));
+		for (const p of it.parts) if (p.forPersonId !== null) add(it.categoryId, p.forPersonId, p.amount);
+	}
+	return out;
+}
+
+/** a part between the two that moves the sums: who paid, for whom, how much (in the scenario) */
+export interface PayFlow {
+	id: number | null;
+	categoryId: number;
+	date: string | null;
+	note: string | null;
+	from: number;
+	to: number;
+	amount: number;
+	/** paid from a source taken: otherwise it is settled through the transfers all the same */
+	inside: boolean;
+	/** the other put it in beforehand: it is not transferred again */
+	returned: boolean;
+}
+export interface PayPerson {
+	personId: number;
+	/** what was charged to this person's sources taken */
+	paid: number;
+	/** what the parts move: + paid for this person by the other, − paid by this person for the other */
+	whom: number;
+	/** put in beforehand for the other's payment from a source taken (a part «уже внёс») */
+	already: number;
+	/** to transfer: paid + whom − already; below zero — this person gets it back from the other */
+	transfer: number;
+}
+export interface Payments {
+	people: PayPerson[];
+	paid: number;
+	transfer: number;
+	flows: PayFlow[];
+}
+
+/**
+ * Who pays how much for the sources taken, and how much each transfers when the parts «за кого» are settled. A part
+ * not yet paid back moves the sum whatever its source: one who paid for the other from a personal account transfers
+ * that much less. A part put in beforehand counts only where it was paid from a source taken: the money is already
+ * there. `factor` is the scenario's: a category left out gives nothing, a cut one — its share.
+ */
+export function payments(items: SimItem[], on: (source: string) => boolean, people: number[], factor: (categoryId: number) => number = () => 1): Payments {
+	const by = new Map(people.map((id) => [id, { personId: id, paid: 0, whom: 0, already: 0, transfer: 0 }]));
+	const flows: PayFlow[] = [];
+	for (const it of items) {
+		const f = factor(it.categoryId);
+		if (!f) continue;
+		const inside = on(it.source);
+		const payer = by.get(it.personId);
+		if (inside && payer) payer.paid += Math.round(it.amount * f);
+		for (const p of it.parts) {
+			const to = p.forPersonId === null ? undefined : by.get(p.forPersonId);
+			if (!payer || !to || to === payer || (p.returned && !inside)) continue;
+			const a = Math.round(p.amount * f);
+			if (!a) continue;
+			payer.whom -= a;
+			to.whom += a;
+			if (p.returned) to.already += a;
+			flows.push({ id: it.id, categoryId: it.categoryId, date: it.date, note: it.note, from: it.personId, to: to.personId, amount: a, inside, returned: p.returned });
+		}
+	}
+	const list = [...by.values()].map((p) => ({ ...p, transfer: p.paid + p.whom - p.already }));
+	return { people: list, paid: list.reduce((n, p) => n + p.paid, 0), transfer: list.reduce((n, p) => n + p.transfer, 0), flows: flows.sort((a, b) => b.amount - a.amount) };
+}
+
+/** the scenario as a share of each category: left out — nothing, cut — what is left of it */
+export const factorOf = (sc: Scenario) => (id: number) => (sc.out.includes(id) ? 0 : (100 - (sc.cut[id] ?? 0)) / 100);

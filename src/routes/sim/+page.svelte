@@ -4,6 +4,11 @@
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import CalendarPlus from '@lucide/svelte/icons/calendar-plus';
+	import CreditCard from '@lucide/svelte/icons/credit-card';
+	import Landmark from '@lucide/svelte/icons/landmark';
+	import Banknote from '@lucide/svelte/icons/banknote';
+	import PenLine from '@lucide/svelte/icons/pen-line';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import Money from '#lib/Money.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
@@ -14,7 +19,7 @@
 	import { addMonths, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { assignParts } from '#lib/shared.js';
-	import { CUTS, cleanScenario, cutPlans, emptyScenario, simulate, topParts, type Scenario } from '#lib/sim.js';
+	import { CUTS, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, payments, simItems, simulate, topParts, type Scenario } from '#lib/sim.js';
 	import type { Category, Cell } from '#lib/frame.js';
 	import type { Expense } from '#lib/month.js';
 	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
@@ -53,6 +58,8 @@
 		load();
 		try {
 			if (localStorage.getItem(MODE) === 'whom') mode = 'whom';
+			const o = JSON.parse(localStorage.getItem(OFF) ?? '[]');
+			if (Array.isArray(o)) off = o.filter((x): x is string => typeof x === 'string');
 		} catch {
 			/* a private window */
 		}
@@ -105,8 +112,46 @@
 	const shownIds = $derived(new Set(shown.map((p) => p.id)));
 	const cells = $derived(data ? (mode === 'whom' ? assignParts(data.cells, data.expenses).cells : data.cells) : []);
 	const leaves = $derived((data?.categories ?? []).filter((c) => !c.isGroup));
-	const amountOf = (id: number) => cells.filter((c) => c.categoryId === id && shownIds.has(c.personId)).reduce((n, c) => n + (c.fact ?? 0), 0);
-	const rows = $derived(leaves.map((c) => ({ id: c.id, groupId: c.parentId, amount: amountOf(c.id) })).filter((r) => r.amount !== 0));
+
+	// ── where the money came from: a card, the bank, cash, typed by hand — some may be taken alone ───────────────────
+	/** the record by record month: each knows its source and its parts for someone else */
+	const items = $derived(data ? simItems(data.cells, data.expenses) : []);
+	const OFF = 'finances-sim-off';
+	/** the sources left out — kept for every month: the cards charged to the common account stay chosen */
+	let off = $state<string[]>([]);
+	function setOff(next: string[]) {
+		off = next;
+		try {
+			if (next.length) localStorage.setItem(OFF, JSON.stringify(next));
+			else localStorage.removeItem(OFF);
+		} catch {
+			/* a private window */
+		}
+	}
+	const on = (k: string) => !off.includes(k);
+	const toggleSrc = (k: string) => setOff(on(k) ? [...off, k] : off.filter((x) => x !== k));
+	const SRC_ORDER = ['bank', 'cash', 'other'];
+	const sources = $derived.by(() => {
+		const by = new Map<string, { key: string; amount: number; payers: Map<number, number>; name: string | null }>();
+		for (const it of items) {
+			const s = by.get(it.source) ?? { key: it.source, amount: 0, payers: new Map(), name: null };
+			s.amount += it.amount;
+			s.payers.set(it.personId, (s.payers.get(it.personId) ?? 0) + it.amount);
+			if (it.id !== null && !s.name) s.name = data?.expenses.find((e) => e.id === it.id)?.cardName ?? null;
+			by.set(it.source, s);
+		}
+		return [...by.values()]
+			.filter((s) => s.amount)
+			.map((s) => ({ ...s, card: s.key.startsWith('card:') ? s.key.slice(5) : null, personId: [...s.payers].sort((a, b) => b[1] - a[1])[0][0] }))
+			.sort((a, b) => (a.card ? 0 : 1 + SRC_ORDER.indexOf(a.key)) - (b.card ? 0 : 1 + SRC_ORDER.indexOf(b.key)) || b.amount - a.amount);
+	});
+	const srcLabel = (s: (typeof sources)[number]) => (s.card ? `••${s.card}${s.name && !s.name.includes(s.card) ? ` ${s.name}` : ''}` : t(`sim.src.${s.key}` as 'sim.src.bank'));
+	/** only some sources taken: the income is not compared with them, the transfers lead */
+	const filtered = $derived(sources.some((s) => !on(s.key)));
+	const takenNames = $derived(sources.filter((s) => on(s.key)).map(srcLabel).join(', '));
+
+	const sums = $derived(categorySums(items, { mode, on, people: shownIds }));
+	const rows = $derived(leaves.map((c) => ({ id: c.id, groupId: c.parentId, amount: sums.get(c.id) ?? 0 })).filter((r) => r.amount !== 0));
 	const res = $derived(simulate(rows, sc));
 	const afterOf = (id: number) => res.rows.find((r) => r.id === id)?.after ?? 0;
 	const name = (id: number | null) => (id === null || id === 0 ? t('sum.loose') : (data?.categories.find((c) => c.id === id)?.name ?? ''));
@@ -147,7 +192,12 @@
 		}
 		return out;
 	}
-	const scale = $derived(Math.max(1, res.before, income));
+	/** who pays the sources taken, and how much each transfers with the parts «за кого» settled — in the scenario */
+	const pay = $derived(payments(items, on, (data?.people ?? []).map((p) => p.id), factorOf(sc)));
+	const two = $derived((data?.people.length ?? 0) > 1);
+	const payTransfer = $derived(pay.people.reduce((n, p) => n + Math.max(0, p.transfer), 0));
+	/** one scale for every bar of the screen: the groups and the payers are read against each other */
+	const scale = $derived(Math.max(1, res.before, filtered ? 0 : income, two ? pay.paid : 0, two ? payTransfer : 0));
 	const pctOf = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 100) : 0);
 	const less = $derived(res.before - res.after);
 
@@ -173,7 +223,9 @@
 		const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 		const lines = changes.map((c) => `<li>${esc(c.label)}${c.pct ? ` −${c.pct}%` : ''}: −${shekels(c.less)}</li>`).join('');
 		const who = ui.view === 'all' ? t('view.all') : (shown[0]?.name ?? '');
-		const body = `<p><b>${esc(t('sim.title'))} · ${esc(monthName(ui.month))} · ${esc(who)}</b></p><p>${esc(t('sim.asis'))}: ${shekels(res.before)} → ${esc(t('sim.scenario'))}: ${shekels(res.after)} (−${shekels(less)})</p>${lines ? `<ul>${lines}</ul>` : ''}<p></p>`;
+		const from = filtered ? `<p>${esc(t('sim.src'))}: ${esc(takenNames)}</p>` : '';
+		const transfers = two ? `<p>${esc(t('sim.pay.transfer'))}: ${pay.people.map((p) => `${esc(person(p.personId)?.name ?? '')} ${shekels(p.transfer)}`).join(' · ')}</p>` : '';
+		const body = `<p><b>${esc(t('sim.title'))} · ${esc(monthName(ui.month))} · ${esc(who)}</b></p>${from}<p>${esc(t('sim.asis'))}: ${shekels(res.before)} → ${esc(t('sim.scenario'))}: ${shekels(res.after)} (−${shekels(less)})</p>${lines ? `<ul>${lines}</ul>` : ''}${transfers}<p></p>`;
 		openDiary({ kind: 'decide', subject: `month:${next}`, body });
 	}
 	let planning = $state<{ categoryId: number; personId: number; from: number; plan: number; now: number | null }[] | null>(null);
@@ -226,10 +278,30 @@
 					{/if}
 				{/each}
 			</span>
-			{#if income > 0}<span class="inc" class:end={income / scale > 0.75} style:left="{(income / scale) * 100}%" aria-hidden="true">{#if which === 'after'}<small>{t('sim.incomeMark')}</small>{/if}</span>{/if}
+			{#if income > 0 && !filtered}<span class="inc" class:end={income / scale > 0.75} style:left="{(income / scale) * 100}%" aria-hidden="true">{#if which === 'after'}<small>{t('sim.incomeMark')}</small>{/if}</span>{/if}
 		</span>
 		<span class="bsum"><Money value={total} cents="none" /></span>
 	</div>
+{/snippet}
+
+{#snippet pbar(label: string, parts: { id: number; amount: number }[], total: number)}
+	<div class="brow">
+		<span class="blabel">{label}</span>
+		<span class="btrack" role="img" aria-label="{label}: {parts.map((p) => `${person(p.id)?.name ?? ''} ${fmt(p.amount, i18n.locale)}`).join(', ')}">
+			<span class="seg pseg" style:width="{(Math.max(0, total) / scale) * 100}%">
+				{#each parts as p (p.id)}
+					{#if p.amount > 0}
+						<i style:flex-grow={p.amount} style:--c={tint(p.id)} title="{person(p.id)?.name}: {fmt(p.amount, i18n.locale)} · {pctOf(p.amount, total)}%">{#if (p.amount / scale) * 100 >= 16}<small>{shekels(p.amount)}</small>{/if}</i>
+					{/if}
+				{/each}
+			</span>
+		</span>
+		<span class="bsum"><Money value={total} cents="none" /></span>
+	</div>
+{/snippet}
+
+{#snippet srcIcon(s: (typeof sources)[number])}
+	{#if s.card}<span class="dot" style:--c={tint(s.personId)}></span><CreditCard size={14} />{:else if s.key === 'bank'}<Landmark size={14} />{:else if s.key === 'cash'}<Banknote size={14} />{:else}<PenLine size={14} />{/if}
 {/snippet}
 
 <div class="head">
@@ -245,19 +317,42 @@
 {#if data}
 	<ViewSwitch people={data.people} />
 
+	{#if sources.length > 1}
+		<!-- the owner 6.12.2026: «не только по группам и категориям, но и по карточкам (хочу взять только карточку X Y)» -->
+		<div class="srcs" role="group" aria-label={t('sim.src')}>
+			<span class="slab">{t('sim.src')}</span>
+			{#each sources as s (s.key)}
+				<button class="chip" class:on={on(s.key)} aria-pressed={on(s.key)} title={person(s.personId)?.name} onclick={() => toggleSrc(s.key)}>
+					{@render srcIcon(s)}<bdi>{srcLabel(s)}</bdi><span class="camt"><Money value={s.amount} cents="none" /></span>
+				</button>
+			{/each}
+			{#if filtered}<button class="chip all" onclick={() => setOff([])}><RotateCcw size={13} /> {t('sim.src.all')}</button>{/if}
+		</div>
+	{/if}
+
 	<section class="card hero" aria-label={t('sim.scenario')}>
 		<div class="seg2" role="radiogroup" aria-label={t('bal.by')}>
 			<button role="radio" aria-checked={mode === 'paid'} class:on={mode === 'paid'} onclick={() => setMode('paid')}>{t('part.paid')}</button>
 			<button role="radio" aria-checked={mode === 'whom'} class:on={mode === 'whom'} onclick={() => setMode('whom')}>{t('part.whom')}</button>
 		</div>
-		<p class="cap">{t('sim.scenario')}</p>
+		<p class="cap">{t('sim.scenario')}{#if filtered} · <bdi>{takenNames}</bdi>{/if}</p>
 		<p class="big"><Money value={res.after} cents="none" /></p>
 		{#if less}<p class="was">{t('sim.was')} <Money value={res.before} cents="none" /> · <b class="up num">−<Money value={less} cents="none" /> ({pctOf(less, res.before)}%)</b></p>{/if}
-		<dl class="kpi">
-			<div><dt>{t('sum.income')}</dt><dd><Money value={income} cents="none" /></dd></div>
-			<div><dt>{t('bal.rest')} · {t('sim.asis')}</dt><dd class={income - res.before < 0 ? 'down' : 'up'}><Money value={income - res.before} cents="none" sign /></dd></div>
-			<div><dt>{t('bal.rest')} · {t('sim.scenario')}</dt><dd class={income - res.after < 0 ? 'down' : 'up'}><Money value={income - res.after} cents="none" sign /></dd></div>
-		</dl>
+		{#if filtered && two}
+			<!-- some cards only: the income is not theirs to compare with — what each transfers is -->
+			<dl class="kpi">
+				{#each pay.people.filter((p) => shownIds.has(p.personId)) as p (p.personId)}
+					<div><dt><span class="dot" style:--c={tint(p.personId)}></span>{person(p.personId)?.name} · {t('sim.pay.transfer')}</dt><dd><Money value={p.transfer} cents="none" /></dd></div>
+				{/each}
+				{#if ui.view === 'all'}<div><dt>{t('sim.pay.toCommon')}</dt><dd><Money value={pay.transfer} cents="none" /></dd></div>{/if}
+			</dl>
+		{:else}
+			<dl class="kpi">
+				<div><dt>{t('sum.income')}</dt><dd><Money value={income} cents="none" /></dd></div>
+				<div><dt>{t('bal.rest')} · {t('sim.asis')}</dt><dd class={income - res.before < 0 ? 'down' : 'up'}><Money value={income - res.before} cents="none" sign /></dd></div>
+				<div><dt>{t('bal.rest')} · {t('sim.scenario')}</dt><dd class={income - res.after < 0 ? 'down' : 'up'}><Money value={income - res.after} cents="none" sign /></dd></div>
+			</dl>
+		{/if}
 	</section>
 
 	{#if !rows.length}
@@ -273,6 +368,68 @@
 				{#each shownParts as p (p.key ?? 'rest')}<li><span class="sw" style:--c={colorOfGroup(p.key)}></span><bdi>{p.key === null ? t('sim.other') : name(p.key)}</bdi></li>{/each}
 			</ul>
 		</section>
+
+		{#if two && (pay.paid || pay.flows.length)}
+			<!-- the owner 6.12.2026: «график расходов показывает не только расходы, но и оплату, чтобы я увидел, сколько каждый должен перевести» -->
+			<section class="card" use:foldable={'sim:pay'} aria-label={t('sim.pay')}>
+				<h2>{t('sim.pay')} <HelpIcon topic="sim.pay" /></h2>
+				<p class="muted sub">{#if filtered}{t('sim.src')}: <bdi>{takenNames}</bdi>{:else}{t('sim.src.every')}{/if}{#if res.changes.length} · {t('sim.pay.inScenario')}{/if}</p>
+				<div class="bars">
+					{@render pbar(t('part.paid'), pay.people.map((p) => ({ id: p.personId, amount: p.paid })), pay.paid)}
+					{@render pbar(t('sim.pay.transfer'), pay.people.map((p) => ({ id: p.personId, amount: Math.max(0, p.transfer) })), payTransfer)}
+				</div>
+				<div class="ptab" role="table" aria-label={t('sim.pay')} style:--n={pay.people.length}>
+					<div class="pr ph" role="row">
+						<span role="columnheader"></span>
+						{#each pay.people as p (p.personId)}<span role="columnheader"><span class="dot" style:--c={tint(p.personId)}></span><bdi>{person(p.personId)?.name}</bdi></span>{/each}
+						<span role="columnheader">{t('frame.total')}</span>
+					</div>
+					<div class="pr" role="row">
+						<span role="rowheader">{t('part.paid')}</span>
+						{#each pay.people as p (p.personId)}<span role="cell" class="n"><Money value={p.paid} cents="none" /></span>{/each}
+						<span role="cell" class="n"><Money value={pay.paid} cents="none" /></span>
+					</div>
+					<div class="pr" role="row">
+						<span role="rowheader">{t('part.whom')}</span>
+						{#each pay.people as p (p.personId)}<span role="cell" class="n">{#if p.whom}<Money value={p.whom} cents="none" sign />{:else}—{/if}</span>{/each}
+						<span role="cell" class="n">—</span>
+					</div>
+					{#if pay.people.some((p) => p.already)}
+						<div class="pr" role="row">
+							<span role="rowheader">{t('sim.pay.already')}</span>
+							{#each pay.people as p (p.personId)}<span role="cell" class="n">{#if p.already}<Money value={-p.already} cents="none" sign />{:else}—{/if}</span>{/each}
+							<span role="cell" class="n"><Money value={-pay.people.reduce((n, p) => n + p.already, 0)} cents="none" sign /></span>
+						</div>
+					{/if}
+					<div class="pr pt" role="row">
+						<span role="rowheader">{t('sim.pay.transfer')}</span>
+						{#each pay.people as p (p.personId)}<span role="cell" class="n"><Money value={p.transfer} cents="none" /></span>{/each}
+						<span role="cell" class="n"><Money value={pay.transfer} cents="none" /></span>
+					</div>
+				</div>
+				{#each pay.people.filter((p) => p.transfer < 0) as p (p.personId)}
+					<p class="note small">{person(p.personId)?.name}: {t('sim.pay.back')} <b class="num"><Money value={-p.transfer} cents="none" /></b></p>
+				{/each}
+				{#if !pay.flows.length}
+					<p class="muted">{t('sim.pay.noparts')}</p>
+				{:else}
+					<details class="flows">
+						<summary>{t('sim.pay.why')} · {pay.flows.length}</summary>
+						<ul>
+							{#each pay.flows as f, i (i)}
+								<li>
+									<span class="fw">
+										<bdi class="bidi">{f.note || name(f.categoryId)}</bdi>
+										<small>{#if f.date}{f.date.slice(8)}.{f.date.slice(5, 7)} · {/if}<span class="dot" style:--c={tint(f.from)}></span>{person(f.from)?.name} <ArrowRight size={12} class="arr" /> <span class="dot" style:--c={tint(f.to)}></span>{person(f.to)?.name}{#if f.returned} · {t('sim.pay.already')}{/if}{#if filtered && !f.inside} · {t('sim.pay.outside')}{/if}</small>
+									</span>
+									<span class="n"><Money value={f.amount} cents="none" /></span>
+								</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
+			</section>
+		{/if}
 
 		<section class="card" use:foldable={'sim:changes'} aria-label={t('sim.changes')}>
 			<h2>{t('sim.changes')} <HelpIcon topic="sim.next" /></h2>
@@ -455,6 +612,9 @@
 		background: var(--surface-2);
 	}
 	.kpi dt {
+		display: flex;
+		align-items: center;
+		gap: 5px;
 		font-size: 12px;
 		color: var(--muted);
 	}
@@ -554,6 +714,159 @@
 		height: 10px;
 		border-radius: 3px;
 		background: var(--c);
+	}
+	/* the sources: chips, on — filled; a phone scrolls them in one row */
+	.srcs {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 0 0 12px;
+	}
+	.slab {
+		white-space: nowrap;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 34px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		color: var(--muted);
+		font: inherit;
+		font-size: 13px;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.chip bdi {
+		text-decoration: line-through;
+	}
+	.chip.on {
+		border-color: var(--text);
+		background: var(--surface);
+		color: var(--text);
+	}
+	.chip.on bdi {
+		text-decoration: none;
+	}
+	.chip :global(svg) {
+		flex: none;
+	}
+	.camt {
+		font-size: 12px;
+		color: var(--muted);
+		direction: ltr;
+	}
+	.chip.all {
+		border-style: dashed;
+	}
+	.sub {
+		margin: -6px 0 10px;
+	}
+	/* the payers' bars: a person's colour is light in the dark theme — the figure on it is dark */
+	@media (prefers-color-scheme: dark) {
+		.pseg small {
+			color: #121316;
+		}
+	}
+	/* who pays and who transfers: the people side by side, the figures under each other */
+	.ptab {
+		display: grid;
+		max-width: 560px;
+		margin-top: 14px;
+		font-size: 14px;
+	}
+	.pr {
+		display: grid;
+		grid-template-columns: minmax(6.5em, 1.3fr) repeat(calc(var(--n) + 1), minmax(0, 1fr));
+		align-items: center;
+		gap: 8px;
+		min-height: 34px;
+		border-bottom: 1px solid var(--line);
+	}
+	.ph {
+		min-height: 28px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	/* the figures stand to the right in both languages: so do their heads */
+	.ph span {
+		display: flex;
+		direction: ltr;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 5px;
+		min-width: 0;
+	}
+	.ph bdi {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.pr [role='rowheader'] {
+		color: var(--muted);
+	}
+	.pt {
+		border-bottom: none;
+		font-weight: 700;
+	}
+	.pt [role='rowheader'] {
+		color: var(--text);
+	}
+	.small {
+		margin: 8px 0 0;
+		font-size: 13px;
+	}
+	.flows {
+		margin-top: 12px;
+		max-width: 560px;
+	}
+	.flows summary {
+		min-height: 36px;
+		display: flex;
+		align-items: center;
+		color: var(--muted);
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.flows ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.flows li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		min-height: 44px;
+		border-top: 1px solid var(--line);
+	}
+	.fw {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.fw bdi {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.fw small {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	:global([dir='rtl']) .fw :global(.arr) {
+		transform: scaleX(-1);
 	}
 	.changes {
 		margin: 0;
@@ -758,6 +1071,7 @@
 		border-bottom: 1px solid var(--line);
 	}
 	.dot {
+		display: inline-block;
 		flex: none;
 		width: 8px;
 		height: 8px;
@@ -813,6 +1127,13 @@
 		}
 		.btrack {
 			grid-area: bar;
+		}
+		.srcs {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			margin-inline: -14px;
+			padding-inline: 14px;
+			scrollbar-width: none;
 		}
 	}
 </style>
