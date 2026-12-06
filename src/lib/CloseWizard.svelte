@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
@@ -7,13 +7,17 @@
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import Ban from '@lucide/svelte/icons/ban';
 	import Lock from '@lucide/svelte/icons/lock';
+	import Plus from '@lucide/svelte/icons/plus';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import ProposalLine from './ProposalLine.svelte';
+	import type { Proposal } from './proposals.js';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import AmountInput from './AmountInput.svelte';
 	import CategoryPick from './CategoryPick.svelte';
 	import Money from './Money.svelte';
 	import { CLOSE_STEPS, stepLeft, type BankLine, type Closing, type CloseStep, type Recurring } from './closing.js';
 	import type { Category } from './frame.js';
-	import { evalAmount, fmt } from './money.js';
+	import { addMonths, evalAmount, fmt } from './money.js';
 	import { count, i18n, monthName, t, type Key } from './i18n.svelte.js';
 	import { api } from './ui.svelte.js';
 
@@ -44,24 +48,29 @@
 	}
 	let { month, categories, people, unsorted, unpaid, settleRest, results, conclusions, hasNote, onChanged, onClose, onShowUnpaid }: Props = $props();
 
-	let c = $state<Closing | null>(null);
+	let c = $state<(Closing & { proposals: Proposal[] }) | null>(null);
+	let own = $state('');
 	let problem = $state<string | null>(null);
 	let busy = $state(false);
 	/** the step on screen, 1..7 */
 	let at = $state(1);
 	let linking = $state<number | null>(null);
 
+	/** the month whose closing is on screen: the step kept with the month is taken once, not on every reload */
+	let shown: string | null = null;
 	async function load(m: string) {
 		try {
 			c = await api(`/api/close?m=${m}`);
-			at = Math.min(Math.max(c!.step, 1), CLOSE_STEPS.length);
+			if (shown !== m) at = Math.min(Math.max(c!.step, 1), CLOSE_STEPS.length);
+			shown = m;
 			problem = null;
 		} catch (e) {
 			problem = (e as Error).message;
 		}
 	}
 	$effect(() => {
-		load(month);
+		const m = month;
+		untrack(() => load(m));
 	});
 	async function act(body: Record<string, unknown>, changes = false) {
 		busy = true;
@@ -89,7 +98,7 @@
 		if (!c) return 0;
 		if (s === 'check') return (unsorted ? 1 : 0) + c.cards.filter((x) => x.n && x.line !== null && x.line !== x.sum).length;
 		if (s === 'shared') return settleRest && settleRest > 0 ? 1 : 0;
-		if (s === 'conclusions') return hasNote ? 0 : 1;
+		if (s === 'conclusions') return (hasNote ? 0 : 1) + c.proposals.filter((p) => p.status === 'wait').length;
 		if (s === 'close') return 0;
 		return stepLeft(c, s);
 	};
@@ -98,6 +107,12 @@
 	const toConfirm = $derived(linked.filter((b) => b.categoryId !== null && !b.expense && !b.skipped && b.amount !== null));
 	const skippedLines = $derived((c?.bank ?? []).filter((b) => b.skipped));
 	const nothingMissing = $derived(!!c && !c.expected.length && !c.missing.length && !c.fresh.length && !skippedLines.length);
+
+	const next = $derived(addMonths(month, 1));
+	async function addOwn(e: SubmitEvent) {
+		e.preventDefault();
+		if (own.trim() && !(await act({ action: 'own', text: own }))) own = '';
+	}
 
 	const commitAmount = (b: BankLine) => async (text: string) => {
 		const v = evalAmount(text);
@@ -281,6 +296,27 @@
 			{:else if step === 'conclusions'}
 				{@render conclusions()}
 				<p class="hint">{t('close.concl.hint')}</p>
+				<h5 class="ph">{t('prop.title')} {monthName(next).toLocaleLowerCase(i18n.locale)} <HelpIcon topic="close.proposals" size={15} /></h5>
+				{#if !c.proposals.length}<p class="hint">{t('prop.none')}</p>{/if}
+				<ul class="list">
+					{#each c.proposals as p (`${p.kind}|${p.key}`)}
+						<ProposalLine {p} {categories} {next}>
+							{#if p.kind === 'own'}
+								<button type="button" class="icon" aria-label="{t('prop.own.remove')}: {p.label}" title={t('prop.own.remove')} disabled={busy} onclick={() => act({ action: 'propose', kind: p.kind, key: p.key, value: 'no' }, true)}><Trash2 size={16} /></button>
+							{:else}
+								<div class="ans" role="radiogroup" aria-label={p.label}>
+									{#each [['yes', 'prop.yes'], ['no', 'prop.no']] as const as [v, k] (v)}
+										<button type="button" role="radio" aria-checked={p.status === v} class:on={p.status === v} disabled={busy} onclick={() => act({ action: 'propose', kind: p.kind, key: p.key, value: p.status === v ? null : v }, true)}>{t(k)}</button>
+									{/each}
+								</div>
+							{/if}
+						</ProposalLine>
+					{/each}
+				</ul>
+				<form class="own" onsubmit={addOwn}>
+					<input bind:value={own} maxlength="500" placeholder={t('prop.own.ph')} aria-label={t('prop.own.ph')} />
+					<button type="submit" class="icon" aria-label={t('prop.own.add')} title={t('prop.own.add')} disabled={busy || !own.trim()}><Plus size={16} /></button>
+				</form>
 			{:else}
 				<ul class="checks">
 					{#each CLOSE_STEPS.slice(0, -1) as s, i (s)}
@@ -510,6 +546,33 @@
 		text-align: start;
 		text-decoration: underline;
 		cursor: pointer;
+	}
+	.ph {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin-top: 10px;
+	}
+	.own {
+		display: flex;
+		gap: 6px;
+		margin-top: 6px;
+	}
+	.own input {
+		flex: 1;
+		min-width: 0;
+		min-height: 40px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		color: inherit;
+		font: inherit;
+		font-size: 16px;
+	}
+	.own .icon {
+		width: 40px;
+		height: 40px;
 	}
 	.ans {
 		display: flex;

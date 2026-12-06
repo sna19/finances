@@ -5,6 +5,7 @@
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import CloseWizard from './CloseWizard.svelte';
+	import ChangesPanel from './ChangesPanel.svelte';
 	import type { Category } from './frame.js';
 	import { foldable } from './fold.js';
 	import Money from './Money.svelte';
@@ -118,9 +119,7 @@
 
 	{#if phase === 'plan'}
 		<p class="line">{t('frame.plan')}: <b><Money value={review.plan} cents="none" /></b></p>
-		{#if prev}
-			<blockquote><small>{t('month.prevNote')} {monthName(prev.month)}</small>{prev.note}</blockquote>
-		{/if}
+		<ChangesPanel {month} {categories} note={prev} />
 		<p class="hint">{t('month.plan.hint')}</p>
 		<div class="acts">
 			<button class="primary" disabled={!review.plan} onclick={() => onAct('approve')}>{t('month.approve')}</button>
@@ -131,6 +130,8 @@
 			{t('month.approved')} {day(st.approvedAt)}{#if review.plan0 !== review.plan}: <Money value={review.plan0} cents="none" /> <span class="arrow">→</span> <b><Money value={review.plan} cents="none" /></b>{/if}
 		</p>
 		<p class="hint">{ended ? t('month.run.ended') : t('month.run.hint')}</p>
+		<!-- the month before is closed after this one has begun: its memory stays here too -->
+		<ChangesPanel {month} {categories} note={prev} />
 		{#if journal.n || review.over.length}
 			<div class="chips">
 				{#if journal.n}<a href="#journal">{t('journal.title')}: {journal.n} · <Money value={journal.sum} cents="none" /></a>{/if}
@@ -233,22 +234,6 @@
 		margin: 8px 0 0;
 	}
 	.arrow {
-		color: var(--muted);
-	}
-	blockquote {
-		margin: 10px 0 0;
-		padding: 8px 12px;
-		border-inline-start: 3px solid var(--line);
-		border-radius: 4px;
-		background: var(--bg);
-		font-size: 14px;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	blockquote small {
-		display: block;
-		margin-bottom: 2px;
-		font-size: 12px;
 		color: var(--muted);
 	}
 	.chips,

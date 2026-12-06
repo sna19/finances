@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const now = () =>
 	text()
@@ -361,6 +361,27 @@ export const expectedPayments = sqliteTable(
 		createdAt: now()
 	},
 	(t) => [index('expected_month').on(t.month)]
+);
+
+/**
+ * A proposal for the next month answered at the month's closing (6.12.2026, stage 3): the proposals themselves are
+ * worked out from the month; kept is the answer, and for one taken — what it was (`data`) and what it did (`result`).
+ */
+export const monthProposals = sqliteTable(
+	'month_proposals',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		/** the month that proposes; what is taken goes into the month after it */
+		month: text().notNull(),
+		kind: text().notNull(),
+		key: text().notNull(),
+		/** yes | no */
+		status: text().notNull(),
+		data: text().notNull(),
+		result: text(),
+		decidedAt: text()
+	},
+	(t) => [uniqueIndex('month_proposals_key').on(t.month, t.kind, t.key)]
 );
 
 /** The Bank of Israel's rate of a day, kept once read */
