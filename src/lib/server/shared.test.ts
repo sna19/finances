@@ -59,6 +59,11 @@ describe('a payment made partly for someone else', () => {
 		expect(() => saveExpense(db, { id, parts: [{ other: ' ', amount: 100 }] })).toThrow(InputError);
 		saveExpense(db, { id, note: 'налог' });
 		expect(listExpenses(db, M).find((e) => e.id === id)!.parts).toHaveLength(2);
+		// he has put his part into the common account already: it is his by whom, but owed no more
+		saveExpense(db, { id, parts: [{ forPersonId: a.id, amount: 300000, returned: true }, { other: 'Сосед', amount: 300000, returned: true }] });
+		const q = assignParts(getFrame(db, M).cells, listExpenses(db, M));
+		expect(q.lent.get(b.id)).toBeUndefined();
+		expect(q.cells.find((c) => c.categoryId === tax && c.personId === a.id)!.fact).toBe(300000);
 		saveExpense(db, { id, parts: [] });
 		expect(listExpenses(db, M).find((e) => e.id === id)!.parts).toBeUndefined();
 	});

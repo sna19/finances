@@ -44,6 +44,7 @@ export interface ExpensePart {
 	forPersonId: number | null;
 	other: string | null;
 	amount: number;
+	/** paid back by the one it was for, or put in beforehand (into the common account): nothing is owed for it */
 	returned: boolean;
 }
 

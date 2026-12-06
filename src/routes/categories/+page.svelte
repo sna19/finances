@@ -1596,7 +1596,7 @@
 	.fab {
 		position: fixed;
 		inset-inline-end: 16px;
-		bottom: calc(env(safe-area-inset-bottom) + 18px);
+		bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 14px);
 		z-index: 15;
 		display: inline-flex;
 		align-items: center;

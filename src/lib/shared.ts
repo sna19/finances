@@ -128,7 +128,7 @@ export function settle(a: Side, b: Side, split: Split): Settlement {
  * The month's cells by whom the money was for, not by who paid (6.12.2026, the owner: «переключать раз с
  * разделением, а другой раз без»): a part paid by one for the other moves into the other's cell of the same
  * category; a part for someone outside the budget leaves the month's spending and is listed apart. `lent` — what
- * each person paid for the other. Without parts the cells are the same.
+ * each person paid for the other and is still owed. Without parts the cells are the same.
  */
 export interface Outside {
 	categoryId: number;
@@ -148,7 +148,8 @@ export function assignParts(cells: Cell[], expenses: Expense[], mode: 'whom' | '
 	};
 	for (const e of expenses)
 		for (const p of e.parts ?? []) {
-			if (p.forPersonId !== null) lent.set(e.personId, (lent.get(e.personId) ?? 0) + p.amount);
+			// a part the other has already put in (into the common account, say) is owed no more
+			if (p.forPersonId !== null && !p.returned) lent.set(e.personId, (lent.get(e.personId) ?? 0) + p.amount);
 			else outside.push({ categoryId: e.categoryId, payerId: e.personId, other: p.other ?? '', amount: p.amount, returned: p.returned });
 			if (mode === 'paid') continue;
 			const from = cell(e.categoryId, e.personId);

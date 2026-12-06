@@ -85,7 +85,7 @@
 		if (given.some((p) => !evalAmount(p.expr) || (p.who === 'other' && !p.name.trim()) || p.who === personId)) return (problem = t('part.check'));
 		if (partSum > value) return (problem = t('part.many'));
 		busy = true;
-		const body = given.map((p) => ({ forPersonId: p.who === 'other' ? null : p.who, other: p.who === 'other' ? p.name.trim() : null, amount: evalAmount(p.expr), returned: p.who === 'other' && p.returned }));
+		const body = given.map((p) => ({ forPersonId: p.who === 'other' ? null : p.who, other: p.who === 'other' ? p.name.trim() : null, amount: evalAmount(p.expr), returned: p.returned }));
 		problem = await onSave({ ...(editing ? { id: from.entry.id } : {}), amountExpr: amount, categoryId, personId, date, note, cash, ...(editing || body.length ? { parts: body } : {}) });
 		busy = false;
 		if (problem) return;
@@ -155,10 +155,8 @@
 					</select>
 					<input class="num pamt" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{t('exp.amount')}: {t('part.title')}" class:bad={!!p.expr && evalAmount(p.expr) === null} bind:value={p.expr} />
 					<button type="button" class="px" aria-label={t('part.remove')} title={t('part.remove')} onclick={() => (parts.splice(i, 1), !parts.length && (partsOpen = false))}><X size={16} /></button>
-					{#if p.who === 'other'}
-						<input class="pname" dir="auto" maxlength="60" autocomplete="off" placeholder={t('part.otherName')} aria-label={t('part.otherName')} bind:value={p.name} />
-						<label class="pret"><input type="checkbox" bind:checked={p.returned} /> {t('part.returned')}</label>
-					{/if}
+					{#if p.who === 'other'}<input class="pname" dir="auto" maxlength="60" autocomplete="off" placeholder={t('part.otherName')} aria-label={t('part.otherName')} bind:value={p.name} />{/if}
+					<label class="pret"><input type="checkbox" bind:checked={p.returned} /> {p.who === 'other' ? t('part.returned') : t('part.paidIn')}</label>
 				</div>
 			{/each}
 			<div class="pfoot">

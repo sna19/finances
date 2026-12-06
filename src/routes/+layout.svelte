@@ -1,13 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import Scale from '@lucide/svelte/icons/scale';
-	import Settings from '@lucide/svelte/icons/settings';
-	import LayoutList from '@lucide/svelte/icons/layout-list';
-	import ChartColumn from '@lucide/svelte/icons/chart-column';
-	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
-	import Plane from '@lucide/svelte/icons/plane';
-	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import DiaryCompose from '#lib/DiaryCompose.svelte';
+	import TabBar from '#lib/TabBar.svelte';
 	import { onMount } from 'svelte';
 	import { i18n, t } from '#lib/i18n.svelte.js';
 	import { ui } from '#lib/ui.svelte.js';
@@ -20,26 +14,11 @@
 		const m = page.url.searchParams.get('m');
 		if (ui.ready && m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m)) ui.month = m;
 	});
-	const tabs = $derived([
-		// owner 5.12.2026: «дневник на первом месте»
-		{ href: '/diary', label: t('nav.diary'), icon: NotebookPen, on: page.url.pathname.startsWith('/diary') },
-		{ href: '/', label: t('nav.balance'), icon: Scale, on: page.url.pathname === '/' },
-		{ href: '/categories', label: t('nav.frame'), icon: LayoutList, on: page.url.pathname.startsWith('/categories') },
-		{ href: '/future', label: t('nav.future'), icon: PiggyBank, on: page.url.pathname.startsWith('/future') },
-		{ href: '/trips', label: t('nav.trips'), icon: Plane, on: page.url.pathname.startsWith('/trips') },
-		{ href: '/report', label: t('nav.report'), icon: ChartColumn, on: page.url.pathname.startsWith('/report') },
-		{ href: '/settings', label: t('nav.settings'), icon: Settings, on: page.url.pathname.startsWith('/settings') }
-	]);
 </script>
 
 <div class="app">
 	<header class="top">
 		<a class="brand" href="/diary">{t('app.name')}</a>
-		<nav aria-label={t('app.name')}>
-			{#each tabs as tab (tab.href)}
-				<a href={tab.href} class:on={tab.on} aria-label={tab.label} title={tab.label} aria-current={tab.on ? 'page' : undefined}><tab.icon size={18} /><span>{tab.label}</span></a>
-			{/each}
-		</nav>
 		<div class="lang" role="radiogroup" aria-label={t('settings.lang')}>
 			<button role="radio" aria-checked={i18n.lang === 'ru'} class:on={i18n.lang === 'ru'} onclick={() => i18n.set('ru')}>RU</button>
 			<button role="radio" aria-checked={i18n.lang === 'he'} class:on={i18n.lang === 'he'} onclick={() => i18n.set('he')}>עב</button>
@@ -48,6 +27,7 @@
 	<main>{#if ui.ready}{@render children()}{/if}</main>
 	<!-- one composer of the diary for every screen: an expense's «⋯», a future expense, the diary itself -->
 	<DiaryCompose />
+	<TabBar />
 </div>
 
 <style>
@@ -63,6 +43,8 @@
 		--up: #15803d;
 		--down: #c2331f;
 		--r: 12px;
+		/* the bar at the bottom (lib/TabBar.svelte): what is fixed at the bottom stands above it */
+		--tabbar-h: 59px;
 		color-scheme: light;
 	}
 	@media (prefers-color-scheme: dark) {
@@ -174,7 +156,7 @@
 	.app {
 		max-width: 1180px;
 		margin: 0 auto;
-		padding: env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 24px);
+		padding: env(safe-area-inset-top) 12px calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 24px);
 	}
 	.top {
 		display: flex;
@@ -187,28 +169,6 @@
 		font-size: 18px;
 		color: var(--text);
 		text-decoration: none;
-	}
-	nav {
-		display: flex;
-		gap: 4px;
-		flex: 1;
-		min-width: 0;
-	}
-	nav a {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 36px;
-		padding: 0 10px;
-		border-radius: 10px;
-		color: var(--muted);
-		text-decoration: none;
-		font-size: 14px;
-	}
-	nav a.on {
-		background: var(--surface);
-		color: var(--text);
-		font-weight: 600;
 	}
 	.lang {
 		display: flex;
@@ -232,28 +192,16 @@
 		background: var(--surface);
 		color: var(--text);
 	}
-	/* a phone: the tabs are icons, and the app's name gives them its place — the screen's title says where we are */
+	.top {
+		justify-content: space-between;
+	}
+	/* a phone: the screens are in the bar at the bottom, the language in the settings — the screen's title is on top */
 	@media (max-width: 560px) {
-		nav a span {
-			display: none;
-		}
-		.brand {
-			display: none;
-		}
-		nav {
-			justify-content: space-between;
-		}
-		nav a {
-			min-width: 36px;
-			padding: 0 6px;
-			justify-content: center;
-		}
 		.top {
-			gap: 6px;
-		}
-		/* six tabs take the whole row: the language is chosen in the settings */
-		.lang {
 			display: none;
+		}
+		.app {
+			padding-top: calc(env(safe-area-inset-top) + 8px);
 		}
 	}
 </style>

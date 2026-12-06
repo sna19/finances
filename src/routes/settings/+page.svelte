@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import X from '@lucide/svelte/icons/x';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import { BAR_DEFAULT, BAR_MAX, NAV_ITEMS, loadNav, moveInBar, nav, setBar } from '#lib/nav.svelte.js';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { foldable } from '#lib/fold.js';
 	import { colorOf, paletteKeys } from '#lib/palette.js';
@@ -28,6 +33,18 @@
 	let problem = $state<string | null>(null);
 	let draft = $state<{ personId: number; kind: Account['kind']; name: string } | null>(null);
 	let showArchived = $state(false);
+
+	// the bar at the bottom: the owner's screens in the owner's order (lib/nav.svelte.ts)
+	const barItems = $derived(nav.bar.map((h) => NAV_ITEMS.find((x) => x.href === h)!).filter(Boolean));
+	let navCard = $state<HTMLElement | null>(null);
+	onMount(() => {
+		loadNav();
+		// «Настроить панель» of the «Ещё» menu leads here: the section opens even if it was folded
+		if (location.hash === '#nav' && navCard) {
+			if (navCard.hasAttribute('data-folded')) navCard.querySelector<HTMLElement>('.foldbtn')?.click();
+			navCard.scrollIntoView({ block: 'start' });
+		}
+	});
 	const KINDS: Account['kind'][] = ['card', 'bank', 'cash'];
 	const dark = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
 	const tint = (k: string) => colorOf(k)[dark ? 'dark' : 'light'];
@@ -149,6 +166,33 @@
 		<button role="radio" aria-checked={i18n.lang === 'ru'} class:on={i18n.lang === 'ru'} onclick={() => i18n.set('ru')}>Русский</button>
 		<button role="radio" aria-checked={i18n.lang === 'he'} class:on={i18n.lang === 'he'} onclick={() => i18n.set('he')}>עברית</button>
 	</div>
+</section>
+
+<section class="card" id="nav" bind:this={navCard} use:foldable={'set:nav'}>
+	<h2>{t('settings.nav')} <HelpIcon topic="settings.nav" /></h2>
+	<p class="muted">{t('nav.hint')}</p>
+	<ol class="bar">
+		{#each barItems as m, i (m.href)}
+			<li>
+				<span class="bic"><m.icon size={20} /></span><span class="bnm">{m.label()}</span>
+				<button class="ib" aria-label="{t('nav.up')}: {m.label()}" title={t('nav.up')} disabled={i === 0} onclick={() => moveInBar(i, -1)}><ArrowUp size={18} /></button>
+				<button class="ib" aria-label="{t('nav.down')}: {m.label()}" title={t('nav.down')} disabled={i === barItems.length - 1} onclick={() => moveInBar(i, 1)}><ArrowDown size={18} /></button>
+				<button class="ib" aria-label="{t('nav.remove')}: {m.label()}" title={t('nav.remove')} disabled={barItems.length === 1} onclick={() => setBar(nav.bar.filter((h) => h !== m.href))}><X size={18} /></button>
+			</li>
+		{/each}
+		<li class="morei"><span class="bic">⋯</span><span class="bnm">{t('nav.more')}</span></li>
+	</ol>
+	{#if nav.bar.length < BAR_MAX}
+		<p class="muted">{t('nav.add')}</p>
+		<div class="addbar">
+			{#each NAV_ITEMS.filter((x) => !nav.bar.includes(x.href)) as m (m.href)}
+				<button onclick={() => setBar([...nav.bar, m.href])}><Plus size={14} /><m.icon size={16} /> {m.label()}</button>
+			{/each}
+		</div>
+	{:else}
+		<p class="muted">{t('nav.full')}</p>
+	{/if}
+	{#if nav.bar.join() !== BAR_DEFAULT.join()}<button class="plainlink" onclick={() => setBar([...BAR_DEFAULT])}><RotateCcw size={14} /> {t('nav.reset')}</button>{/if}
 </section>
 
 <section class="card" use:foldable={'set:period'}>
@@ -445,6 +489,80 @@
 		background: none;
 		color: var(--muted);
 		cursor: pointer;
+	}
+	.bar {
+		margin: 8px 0;
+		padding: 0;
+		list-style: none;
+		counter-reset: bar;
+	}
+	.bar li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 44px;
+		border-bottom: 1px solid var(--line);
+	}
+	.bar li:last-child {
+		border-bottom: none;
+	}
+	.bic {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 34px;
+		height: 34px;
+		border-radius: 10px;
+		background: var(--surface-2);
+	}
+	.bnm {
+		flex: 1;
+		min-width: 0;
+	}
+	.morei {
+		color: var(--muted);
+	}
+	.ib {
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		padding: 0;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: none;
+		color: var(--text);
+		cursor: pointer;
+	}
+	.ib:disabled {
+		opacity: 0.3;
+		cursor: default;
+	}
+	.addbar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin: 6px 0 8px;
+	}
+	.addbar button,
+	.plainlink {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 36px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		color: var(--text);
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.plainlink {
+		border: none;
+		padding: 0;
+		color: var(--muted);
+		text-decoration: underline;
 	}
 	.langs button.on {
 		background: var(--surface);

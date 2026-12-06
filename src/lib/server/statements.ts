@@ -8,7 +8,7 @@ import { addMonths, budgetMonth, isMonth, periodOf } from '../money.js';
 import { billOf, OPEN_PARTS, THRESHOLDS, type CardSum, type Conflict, type FileInfo, type Future, type Part, type Preview, type Row, type Thresholds } from '../statements.js';
 import { addLine, editLine, getPeriod, InputError, listPeople } from './budget.js';
 import { listCategories } from './frame.js';
-import { refact } from './expenses.js';
+import { refact, saveExpense } from './expenses.js';
 import { assertOpen, monthState } from './months.js';
 
 /**
@@ -64,10 +64,13 @@ interface ImportRow {
 	decision: 'take' | 'skip' | null;
 	futures: number;
 	expenseId: number | null;
+	/** a written line: its record's category now (it may have been moved since) */
+	expenseCat: number | null;
 }
 const ROW = `select id, import_id as importId, file, sheet, row, card, date, charged, merchant, key, note, amount, currency, rate, deal,
 	deal_currency as dealCurrency, kind, part_n as partN, part_of as partOf, part_total as partTotal, branch, fingerprint,
-	category_id as categoryId, month, decision, futures, expense_id as expenseId from import_rows`;
+	category_id as categoryId, month, decision, futures, expense_id as expenseId,
+	(select e.category_id from expenses e where e.id = import_rows.expense_id) as expenseCat from import_rows`;
 
 const importOf = (db: Database.Database, month: string) =>
 	db.prepare('select id, files, written_at as writtenAt from imports where month = ?').get(month) as { id: number; files: string; writtenAt: string | null } | undefined;
@@ -276,7 +279,8 @@ function rowOf(db: Database.Database, c: Ctx, r: ImportRow, all: ImportRow[]): R
 	const amount = shekels(r);
 	const m = matchRule(c.rules, r.key, r.card, c.th.prefix);
 	const rule = m.kind === 'rule' || m.kind === 'ask' ? m.rule : m.kind === 'none' ? m.rule : null;
-	const own = r.categoryId !== null && c.cats.has(r.categoryId) ? r.categoryId : null;
+	// a written line stands where its record stands now: moved in the journal or here, it shows the move
+	const own = r.expenseCat !== null && c.cats.has(r.expenseCat) ? r.expenseCat : r.categoryId !== null && c.cats.has(r.categoryId) ? r.categoryId : null;
 	const categoryId = own ?? (m.kind === 'rule' ? m.rule.value : null);
 	const how: Row['how'] = own !== null ? 'own' : m.kind === 'rule' ? m.how : null;
 	const hint = m.kind === 'ask' ? m.rule.value : r.branch ? (c.hints.get(r.branch) ?? null) : null;
@@ -415,7 +419,8 @@ export function setCard(db: Database.Database, b: Record<string, unknown>) {
 /**
  * The answer about a merchant (the part «Нужно решить»): its category for all its lines here; «always» — as a rule
  * for every month to come; «ask» — it is two-sided and is asked every time (the answer is kept as a hint); a note —
- * the owner's words about it, shown whenever it comes.
+ * the owner's words about it, shown whenever it comes. `keepRows` — the lines stay as they are (one line was answered
+ * alone, only the merchant's note or «ask» changes).
  */
 export function decide(db: Database.Database, month: unknown, b: Record<string, unknown>) {
 	const id = importId(db, month);
@@ -440,8 +445,10 @@ export function decide(db: Database.Database, month: unknown, b: Record<string, 
 			} else
 				db.prepare('insert into merchant_rules (key, card, category_id, ask, note, sample, import_id) values (?, ?, ?, ?, ?, ?, ?)').run(key, card, always || ask ? cat : null, ask ? 1 : 0, note ?? null, sample, id);
 		}
-		// the lines take the answer: their own when it is for this time, the rule's when it is for always
-		db.prepare(`update import_rows set category_id = ? where import_id = ? and key = ? and expense_id is null ${card ? 'and card = ?' : ''}`).run(always && !ask ? null : cat, id, key, ...(card ? [card] : []));
+		// the lines take the answer: their own when it is for this time, the rule's when it is for always — unless the
+		// answer was one line's alone and only the merchant's note or «ask» changed (`keepRows`)
+		if (b.keepRows !== true)
+			db.prepare(`update import_rows set category_id = ? where import_id = ? and key = ? and expense_id is null ${card ? 'and card = ?' : ''}`).run(always && !ask ? null : cat, id, key, ...(card ? [card] : []));
 	})();
 }
 
@@ -492,6 +499,37 @@ export function setRow(db: Database.Database, month: unknown, b: Record<string, 
 		sets.push('rate = ?'), args.push(rate);
 	}
 	if (sets.length) db.prepare(`update import_rows set ${sets.join(', ')} where id = ?`).run(...args, r.id);
+}
+
+/**
+ * A written line mapped again (the owner 6.12.2026: «что если я ошибся? что если хочу сделать другую привязку?»): its
+ * record moves to the category; «always» — the merchant's rule changes too, and every line of it here follows: the
+ * ones not written yet and the records already written. «ask» — the merchant is asked every time from now on; only
+ * this record moves. The record's month must be open.
+ */
+export function remap(db: Database.Database, month: unknown, b: Record<string, unknown>): number {
+	const id = importId(db, month);
+	const r = db.prepare(`${ROW} where id = ? and import_id = ?`).get(b.id, id) as ImportRow | undefined;
+	if (!r) throw new InputError('Строка не найдена');
+	if (r.expenseId === null) throw new InputError('Строка ещё не записана');
+	const cat = Number(b.categoryId);
+	if (!db.prepare('select 1 from categories where id = ? and is_group = 0').get(cat)) throw new InputError('Выберите категорию');
+	const always = b.always === true && b.ask !== true;
+	let moved = 0;
+	db.transaction(() => {
+		if (always || b.ask === true || typeof b.note === 'string') decide(db, month, { key: r.key, categoryId: cat, always, ask: b.ask === true, note: b.note, keepRows: !always });
+		const rows = always
+			? (db.prepare('select id, expense_id as expenseId from import_rows where import_id = ? and key = ? and expense_id is not null').all(id, r.key) as { id: number; expenseId: number }[])
+			: [{ id: r.id, expenseId: r.expenseId! }];
+		for (const x of rows) {
+			const cur = db.prepare('select category_id as c from expenses where id = ?').get(x.expenseId) as { c: number } | undefined;
+			if (!cur) continue;
+			if (cur.c !== cat) (saveExpense(db, { id: x.expenseId, categoryId: cat }), moved++);
+			// the line keeps its own answer only when it is an exception to the rule
+			db.prepare('update import_rows set category_id = ? where id = ?').run(always ? null : cat, x.id);
+		}
+	})();
+	return moved;
 }
 
 /**

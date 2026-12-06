@@ -12,6 +12,9 @@
 	import Repeat from '@lucide/svelte/icons/repeat';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Columns3 from '@lucide/svelte/icons/columns-3';
+	import Search from '@lucide/svelte/icons/search';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import X from '@lucide/svelte/icons/x';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import Money from '#lib/Money.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
@@ -55,7 +58,38 @@
 	/** a card's answer: an account (null — not chosen yet, '' — a new one) */
 	let cardForm = $state<Record<string, { accountId: number | '' | null; name: string; personId: number | null; joint: boolean }>>({});
 
-	const rows = $derived(data?.rows ?? []);
+	/**
+	 * Find a line fast (the owner 6.12.2026: «могу ли я найти быстро нужный расход? по карточке? по категории? по
+	 * принадлежности к человеку?»): a word of the merchant, the note or the category, and a card, a person, a
+	 * category — every part of the screen shows only what is found, its groups open.
+	 */
+	let q = $state('');
+	let fCard = $state<string | null>(null);
+	let fPerson = $state<number | null>(null);
+	let fCat = $state<number | null>(null);
+	let filtersOpen = $state(false);
+	const nFilters = $derived((fCard !== null ? 1 : 0) + (fPerson !== null ? 1 : 0) + (fCat !== null ? 1 : 0));
+	const finding = $derived(q.trim() !== '' || nFilters > 0);
+	const allRows = $derived(data?.rows ?? []);
+	const rows = $derived.by(() => {
+		if (!finding) return allRows;
+		const w = q.trim().toLocaleLowerCase();
+		return allRows.filter(
+			(r) =>
+				(fCard === null || r.card === fCard) &&
+				(fPerson === null || r.personId === fPerson) &&
+				(fCat === null || r.categoryId === fCat) &&
+				(!w || [r.merchant, r.note, r.ruleNote ?? '', catName(r.categoryId)].some((x) => x.toLocaleLowerCase().includes(w)))
+		);
+	});
+	const usedCats = $derived(
+		[...new Set(allRows.map((r) => r.categoryId).filter((x): x is number => x !== null))].map((id) => ({ id, name: catName(id) })).sort((a, b) => a.name.localeCompare(b.name, i18n.locale))
+	);
+	const usedCards = $derived([...new Set(allRows.map((r) => r.card).filter((x): x is string => !!x))].sort());
+	function clearFind() {
+		q = '';
+		fCard = fPerson = fCat = null;
+	}
 	const of = (k: Row['where']) => rows.filter((r) => r.where === k);
 	const decide = $derived(groupBy(of('decide'), (r) => `${r.key}|${r.ask ? r.id : ''}`));
 	/** the merchants picked to be answered at once (by the group's key); a merchant answered meanwhile drops out */
@@ -191,6 +225,13 @@
 		}
 	}
 	const saveDecision = (rs: Row[], single: boolean) => async (b: { categoryId: number; always: boolean; ask: boolean; note: string }) => {
+		if (rs[0].where === 'written') {
+			const r = rs[0];
+			const was = catName(r.categoryId);
+			const err = await act({ action: 'remap', id: r.id, categoryId: b.categoryId, always: b.always, ask: b.ask, ...(b.note !== (r.ruleNote ?? '') ? { note: b.note } : {}) });
+			if (!err && (b.categoryId !== r.categoryId || b.always)) toast = `${r.merchant}: ${was} → ${catName(b.categoryId)}${b.always ? ` · ${t('stm.always')}` : ''}`;
+			return err;
+		}
 		if (single && !b.always) {
 			const err = await act({ action: 'row', id: rs[0].id, categoryId: b.categoryId });
 			if (err || (b.note === (rs[0].ruleNote ?? '') && b.ask === rs[0].ask)) return err;
@@ -222,10 +263,11 @@
 
 {#snippet line(r: Row, extra?: import('svelte').Snippet)}
 	<li class="line">
-		<button class="open" onclick={() => (deciding = { rows: [r], single: true })} disabled={r.where === 'written' || r.where === 'known' || data?.closed}>
+		<button class="open" onclick={() => (deciding = { rows: [r], single: true })} disabled={r.where === 'known' || data?.closed}>
 			<span class="d num">{day(r.date, i18n.locale)}</span>
 			<span class="m">
 				<span class="name">{r.merchant}{#if r.part}<span class="tag">{r.part.n}/{r.part.of}</span>{/if}{#if r.kind === 'standing'}<Repeat size={13} aria-label={t('stm.standing')} />{/if}</span>
+				{#if (r.where === 'written' || finding) && r.categoryId !== null}<span class="catof">{catName(r.categoryId)}</span>{/if}
 				{#if r.note || r.ruleNote || r.orig}<small>{[r.note, r.orig ? `${foreign(r.orig.amount, r.orig.currency)}${r.orig.rate ? ` × ${r.orig.rate}` : ''}` : '', r.ruleNote ? `«${r.ruleNote}»` : ''].filter(Boolean).join(' · ')}</small>{/if}
 			</span>
 			<span class="a"><Money value={r.amount} /><span class="who" style:--c={tint(r.personId)}>{r.card ? `••${r.card}` : ''}</span></span>
@@ -323,6 +365,32 @@
 					<button class="icon" aria-label={t('stm.undo')} title={t('stm.undo')} onclick={() => (undoing = true)}><Undo2 size={18} /></button>
 				{/if}
 			</div>
+		</div>
+	{/if}
+
+	{#if allRows.length}
+		<div class="find" role="search">
+			<label class="q"><Search size={16} /><input type="search" dir="auto" placeholder={t('stm.find')} aria-label={t('stm.find')} bind:value={q} /></label>
+			<button class="icon fbtn" class:on={filtersOpen || nFilters > 0} aria-expanded={filtersOpen} aria-label={t('stm.filters')} title={t('stm.filters')} onclick={() => (filtersOpen = !filtersOpen)}><SlidersHorizontal size={18} />{#if nFilters}<span class="badge">{nFilters}</span>{/if}</button>
+			{#if finding}<button class="icon" aria-label={t('stm.find.clear')} title={t('stm.find.clear')} onclick={clearFind}><X size={18} /></button>{/if}
+			<HelpIcon topic="statements.find" />
+			{#if filtersOpen}
+				<div class="filters">
+					<select bind:value={fCard} aria-label={t('stm.f.card')}>
+						<option value={null}>{t('stm.f.card')}: {t('stm.f.all')}</option>
+						{#each usedCards as c (c)}<option value={c}>••{c}{data.cards.find((x) => x.card === c)?.name ? ` · ${data.cards.find((x) => x.card === c)?.name}` : ''}</option>{/each}
+					</select>
+					<select bind:value={fPerson} aria-label={t('stm.f.person')}>
+						<option value={null}>{t('stm.f.person')}: {t('stm.f.all')}</option>
+						{#each data.people as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+					</select>
+					<select bind:value={fCat} aria-label={t('frame.cat')}>
+						<option value={null}>{t('frame.cat')}: {t('stm.f.all')}</option>
+						{#each usedCats as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+					</select>
+				</div>
+			{/if}
+			{#if finding}<p class="found">{t('stm.found')}: {rows.length} · <Money value={rows.reduce((n, r) => n + (r.amount ?? 0), 0)} /></p>{/if}
 		</div>
 	{/if}
 
@@ -429,7 +497,7 @@
 		<section class="card part" use:foldable={'stm:month'} aria-label={t('stm.part.month')}>
 			<h2>{t('stm.part.month')} <small>{of('month').length}</small> <HelpIcon topic="statements.month" /></h2>
 			{#each byCategory as g (g.key)}
-				<details class="group">
+				<details class="group" open={finding}>
 					<summary><span>{catName(g.key)} <small>{g.rows.length}</small></span><Money value={g.sum} /></summary>
 					<ul>{#each g.rows as r (r.id)}{@render line(r)}{/each}</ul>
 				</details>
@@ -472,7 +540,7 @@
 			{#each ['written', 'known', 'skipped', 'zero'] as const as k (k)}
 				{@const list = of(k)}
 				{#if list.length}
-					<details class="group">
+					<details class="group" open={finding}>
 						<summary><span>{t(`stm.part.${k}`)} <small>{list.length}</small></span><Money value={list.reduce((n, r) => n + (r.amount ?? 0), 0)} /></summary>
 						<ul>
 							{#each list as r (r.id)}
@@ -490,7 +558,7 @@
 {/if}
 
 {#if deciding && data}
-	<DecideSheet rows={deciding.rows} single={deciding.single} categories={data.categories} recent={data.recent} onSave={saveDecision(deciding.rows, deciding.single)} onSkip={skipRows(deciding.rows)} onSplit={!deciding.single && deciding.rows.length > 1 ? splitRows(deciding.rows) : undefined} onClose={() => (deciding = null)} />
+	<DecideSheet rows={deciding.rows} single={deciding.single} categories={data.categories} recent={data.recent} onSave={saveDecision(deciding.rows, deciding.single)} onSkip={deciding.rows[0].where === 'written' ? undefined : skipRows(deciding.rows)} onSplit={!deciding.single && deciding.rows.length > 1 ? splitRows(deciding.rows) : undefined} onClose={() => (deciding = null)} />
 {/if}
 {#if wizard}
 	<Wizard file={wizard.file} sheet={wizard.sheet} sample={wizard.sample} onSave={saveFormat} onClose={() => (wizard = null)} />
@@ -936,10 +1004,84 @@
 	.error {
 		color: var(--down);
 	}
+	.find {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 0 0 12px;
+	}
+	.find .q {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: 1;
+		min-width: 0;
+		min-height: 40px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--surface);
+		color: var(--muted);
+	}
+	.find .q input {
+		flex: 1;
+		min-width: 0;
+		border: none;
+		background: none;
+		outline: none;
+		color: var(--text);
+	}
+	.fbtn {
+		position: relative;
+	}
+	.fbtn.on {
+		background: var(--surface);
+		color: var(--text);
+	}
+	.badge {
+		position: absolute;
+		top: 2px;
+		inset-inline-end: 2px;
+		min-width: 16px;
+		height: 16px;
+		border-radius: 8px;
+		background: var(--text);
+		color: var(--bg);
+		font-size: 11px;
+		line-height: 16px;
+		text-align: center;
+	}
+	.filters {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+		gap: 6px;
+		flex-basis: 100%;
+	}
+	.filters select {
+		min-height: 40px;
+		padding: 0 8px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--surface);
+	}
+	.found {
+		flex-basis: 100%;
+		margin: 0;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.catof {
+		display: block;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--text);
+		opacity: 0.75;
+	}
 	.toast {
 		position: fixed;
 		inset-inline: 16px;
-		bottom: calc(env(safe-area-inset-bottom) + 76px);
+		bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 16px);
 		z-index: 40;
 		max-width: 480px;
 		margin: 0 auto;

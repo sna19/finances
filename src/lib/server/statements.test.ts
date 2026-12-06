@@ -5,7 +5,7 @@ import { addLine, editLine, InputError, listPeople, monthLines, saveAccount, set
 import { saveCategory } from './frame.js';
 import { listExpenses, moveExpenses, saveExpense } from './expenses.js';
 import { closeMonth } from './months.js';
-import { addFile, cardBills, decide, decideMany, preview, setCard, setRow, takeBills, undo, write, type Fetch } from './statements.js';
+import { addFile, cardBills, decide, decideMany, preview, remap, setCard, setRow, takeBills, undo, write, type Fetch } from './statements.js';
 
 /** the Bank of Israel, as the tests have it: a dollar is 3.70 on every working day of November and December */
 const boi: Fetch = async () => {
@@ -97,6 +97,33 @@ describe('the month\'s statements', () => {
 		p = preview(db, '2026-11');
 		expect(p.rows.find((r) => r.id === lines[0].id)).toMatchObject({ where: 'month', categoryId: c.gifts });
 		expect(p.rows.find((r) => r.id === lines[1].id)).toMatchObject({ where: 'decide' });
+	});
+
+	it('a written line mapped again: this record alone, or always — the rule and every line of the merchant here', async () => {
+		const { db, c, cardA } = setup();
+		setCard(db, { card: '1111', accountId: cardA });
+		await addFile(db, '2026-11', 'a.xlsx', statementA(), boi);
+		for (const key of new Set(preview(db, '2026-11').rows.map((r) => r.key))) decide(db, '2026-11', { key, categoryId: c.misc, always: true });
+		write(db, '2026-11');
+		const lines = () => preview(db, '2026-11').rows.filter((r) => r.merchant === 'חנות ניסיון');
+		const [one, two] = lines();
+		expect([one.where, two.where]).toEqual(['written', 'written']);
+		const catOf = (expenseId: number | null) => listExpenses(db, '2026-11').find((e) => e.id === expenseId)!.categoryId;
+		// a mistake about one line: its record moves, the other and the rule stay
+		expect(remap(db, '2026-11', { id: one.id, categoryId: c.gifts })).toBe(1);
+		expect(catOf(one.expenseId)).toBe(c.gifts);
+		expect(catOf(two.expenseId)).toBe(c.misc);
+		expect(lines().map((r) => r.categoryId)).toEqual([c.gifts, c.misc]);
+		// another mapping for always: the rule changes, every record of the merchant follows
+		expect(remap(db, '2026-11', { id: two.id, categoryId: c.home, always: true })).toBe(2);
+		expect([catOf(one.expenseId), catOf(two.expenseId)]).toEqual([c.home, c.home]);
+		expect(db.prepare('select category_id as c from merchant_rules where key = ?').get(one.key)).toEqual({ c: c.home });
+		// a record moved in the journal shows its new category here too
+		moveExpenses(db, [one.expenseId], c.food);
+		expect(lines()[0].categoryId).toBe(c.food);
+		expect(() => remap(db, '2026-11', { id: one.id, categoryId: 999 })).toThrow(InputError);
+		closeMonth(db, '2026-11');
+		expect(() => remap(db, '2026-11', { id: one.id, categoryId: c.misc })).toThrow(InputError);
 	});
 
 	it('the balance takes the cards\' bills from the statements: a line made or set, one already right or two of a card left alone', async () => {

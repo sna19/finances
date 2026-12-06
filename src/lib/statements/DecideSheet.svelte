@@ -23,12 +23,14 @@
 		/** one line taken alone: «only this line» is the default */
 		single: boolean;
 		onSave: (b: { categoryId: number; always: boolean; ask: boolean; note: string }) => Promise<string | null>;
-		onSkip: () => Promise<string | null>;
+		/** none for a line already written: it is mapped again, not skipped */
+		onSkip?: () => Promise<string | null>;
 		/** the lines are of different kinds (a bit transfer to one, to another): each is answered alone, now and in the months to come */
 		onSplit?: () => Promise<string | null>;
 		onClose: () => void;
 	}
 	let { rows, categories, recent, single, onSave, onSkip, onSplit, onClose }: Props = $props();
+	const written = untrack(() => rows[0].where === 'written');
 
 	const first = untrack(() => rows[0]);
 	let categoryId = $state<number | null>(untrack(() => (single ? first.categoryId : null) ?? first.hint));
@@ -58,6 +60,7 @@
 		if (!problem) onClose();
 	}
 	async function skip() {
+		if (!onSkip) return;
 		busy = true;
 		problem = await onSkip();
 		busy = false;
@@ -77,6 +80,7 @@
 		{/if}
 	{/if}
 
+	{#if written}<p class="was">{t('stm.remap.hint')}</p>{/if}
 	<span class="lbl">{t('frame.cat')} <HelpIcon topic="statements.decide" size={15} /></span>
 	<CategoryPick {categories} value={categoryId} quick={[first.hint, ...recent]} onPick={(id) => (categoryId = id)} />
 
@@ -92,11 +96,19 @@
 
 	{#snippet actions()}
 		<button class="primary" disabled={busy} onclick={save}>{t('save')}</button>
-		<button disabled={busy} onclick={skip}>{t('stm.skip')}</button>
+		{#if onSkip}<button disabled={busy} onclick={skip}>{t('stm.skip')}</button>{/if}
 	{/snippet}
 </Sheet>
 
 <style>
+	.was {
+		margin: 6px 0 0;
+		padding: 8px 10px;
+		border-radius: 10px;
+		background: var(--surface-2);
+		font-size: 13px;
+		color: var(--muted);
+	}
 	.sum {
 		margin: 0;
 		font-size: 22px;

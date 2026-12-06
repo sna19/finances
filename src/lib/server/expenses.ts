@@ -49,7 +49,7 @@ function readParts(db: Database.Database, raw: unknown, payer: number, amount: n
 		const pid = x.forPersonId === null || x.forPersonId === undefined ? null : Number(x.forPersonId);
 		if (pid !== null) {
 			if (pid === payer || !db.prepare('select 1 from people where id = ?').get(pid)) throw new InputError('Часть — за другого человека');
-			return { forPersonId: pid, other: null, amount: sum, returned: false };
+			return { forPersonId: pid, other: null, amount: sum, returned: x.returned === true };
 		}
 		if (!other) throw new InputError('За кого эта часть?');
 		return { forPersonId: null, other, amount: sum, returned: x.returned === true };
