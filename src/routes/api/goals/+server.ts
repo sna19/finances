@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
+import { closeDeal } from '#lib/server/expenses.js';
 import { contributeMonth, deleteGoal, getGoals, orderGoals, payGoal, saveGoal } from '#lib/server/goals.js';
 
 /** GET — the people and their open future expenses */
@@ -18,6 +19,7 @@ export async function POST({ request }) {
 		else if (b.action === 'pay') payGoal(db, b.id, b.now);
 		else if (b.action === 'delete') deleteGoal(db, b.id);
 		else if (b.action === 'order') orderGoals(db, b.ids);
+		else if (b.action === 'dealClose') closeDeal(db, b.ids);
 		else if (b.action === 'contribute') contributeMonth(db, b.now, Number.isInteger(b.personId) ? b.personId : undefined);
 		else error(400, 'unknown action');
 		return json(getGoals(db));

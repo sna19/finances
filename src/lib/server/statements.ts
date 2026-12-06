@@ -211,6 +211,8 @@ interface Ctx {
 	/** fingerprints written by other imports */
 	known: Set<string>;
 	expected: { id: number; month: string; key: string; partN: number }[];
+	/** the payments of deals in parts written by hand, waited for: a statement's payment is known by them loosely */
+	manual: { id: number; month: string; key: string; personId: number; partOf: number; partN: number; amount: number }[];
 }
 
 function context(db: Database.Database, imp: { id: number; month: string }): Ctx {
@@ -248,17 +250,22 @@ function context(db: Database.Database, imp: { id: number; month: string }): Ctx
 			partTotal: number | null;
 			partOf: number;
 			partN: number;
-		}[]).map((e) => ({ id: e.id, month: e.month, key: partKey(e.card, e.key, e.partTotal, e.partOf), partN: e.partN }))
+		}[]).map((e) => ({ id: e.id, month: e.month, key: partKey(e.card, e.key, e.partTotal, e.partOf), partN: e.partN })),
+		manual: db
+			.prepare(`select id, month, key, person_id as personId, part_of as partOf, part_n as partN, amount from expected_payments where status = 'open' and key like 'manual:%'`)
+			.all() as Ctx['manual']
 	};
 }
 
 /** The payments still to come of a deal paid in parts, from the month after this one */
-function futuresOf(r: ImportRow, month: string, amount: number, expected: Ctx['expected']): Future[] {
+function futuresOf(r: ImportRow, month: string, amount: number, expected: Ctx['expected'], manual: Ctx['manual'] = [], adopt: string | null = null): Future[] {
 	if (!r.partN || !r.partOf || r.partN >= r.partOf) return [];
 	const key = partKey(r.card, r.key, r.partTotal, r.partOf);
 	const out: Future[] = [];
 	for (let n = r.partN + 1, m = addMonths(month, 1); n <= r.partOf; n++, m = addMonths(m, 1)) {
 		if (expected.some((e) => e.key === key && e.partN === n)) continue;
+		// a deal written by hand already waits for its payments: they are not put in twice
+		if (adopt && manual.some((e) => e.key === adopt && e.partN === n)) continue;
 		let a = amount;
 		// the last payment takes what is left of the deal: a few agorot of rounding
 		if (n === r.partOf && r.partTotal !== null && r.currency === 'ILS') {
@@ -286,7 +293,13 @@ function rowOf(db: Database.Database, c: Ctx, r: ImportRow, all: ImportRow[]): R
 	const hint = m.kind === 'ask' ? m.rule.value : r.branch ? (c.hints.get(r.branch) ?? null) : null;
 	const pKey = r.partOf ? partKey(r.card, r.key, r.partTotal, r.partOf) : null;
 	const exp = pKey ? c.expected.filter((e) => e.key === pKey && e.month === month) : [];
-	const expected = exp.find((e) => e.partN === r.partN)?.id ?? null;
+	let expected = exp.find((e) => e.partN === r.partN)?.id ?? null;
+	// a deal in parts written by hand (6.12.2026): its payment is the same person's, of the month, «n of N», about the same sum
+	let adopt: string | null = null;
+	if (pKey && expected === null && !exp.length && card && amount !== null) {
+		const m = c.manual.find((e) => e.personId === card.personId && e.month === month && e.partOf === r.partOf && e.partN === r.partN && Math.abs(e.amount - amount) <= Math.max(100, Math.round(e.amount * 0.05)));
+		if (m) ((expected = m.id), (adopt = m.key));
+	}
 	const prev = c.history.get(repeatKey(r.card, r.key));
 	// a monthly payment: a standing order, or the merchant on the card the month before (a deal in parts is expected, not repeated)
 	const isRepeat = !r.partOf && (r.kind === 'standing' || (!!prev && prev.month === addMonths(c.imp.month, -1)));
@@ -298,7 +311,7 @@ function rowOf(db: Database.Database, c: Ctx, r: ImportRow, all: ImportRow[]): R
 		else if (m.kind === 'conflict' && own === null) conflict = { kind: 'rules', categories: [...new Set(m.rules.map((x) => x.value!))] };
 		else if (r.kind === 'standing' && all.filter((x) => x.card === r.card && x.key === r.key && x.kind === 'standing' && x.decision !== 'skip').length > 1) conflict = { kind: 'twice' };
 		else if (exp.length && expected === null && !exp.some((e) => e.partN === r.partN)) conflict = { kind: 'part', expected: exp[0].partN };
-		else if (card) {
+		else if (card && !adopt) {
 			const tol = Math.max(1, Math.round((Math.abs(amount) * c.th.dupPct) / 100));
 			// a deal in parts keeps the day of its purchase in every statement: its other payments are not doubles
 			const dup = db
@@ -321,7 +334,7 @@ function rowOf(db: Database.Database, c: Ctx, r: ImportRow, all: ImportRow[]): R
 	else if (month !== c.imp.month && r.decision !== 'take') where = 'other';
 	else if (categoryId === null || (m.kind === 'ask' && own === null)) where = 'decide';
 	else where = repeat ? 'repeat' : 'month';
-	const futures = categoryId !== null && amount !== null && where !== 'skipped' && where !== 'known' ? futuresOf(r, month, amount, c.expected) : [];
+	const futures = categoryId !== null && amount !== null && where !== 'skipped' && where !== 'known' ? futuresOf(r, month, amount, c.expected, c.manual, adopt) : [];
 	return {
 		id: r.id,
 		file: r.file,
@@ -349,6 +362,7 @@ function rowOf(db: Database.Database, c: Ctx, r: ImportRow, all: ImportRow[]): R
 		conflict,
 		repeat,
 		expected,
+		adopt,
 		futures,
 		futuresOn: !!r.futures,
 		decision: r.decision,
@@ -554,6 +568,8 @@ export function write(db: Database.Database, month: unknown): { written: number;
 			cells.add(`${r.categoryId}:${r.personId}:${r.month}`);
 			if (r.ruleId !== null && r.how !== 'own') db.prepare('update merchant_rules set hits = hits + 1, last_seen = ? where id = ?').run(r.charged ?? r.date, r.ruleId);
 			if (r.branch) db.prepare('insert into issuer_hints (word, category_id) values (?, ?) on conflict do update set hits = hits + 1').run(r.branch, r.categoryId);
+			// a deal written by hand takes the statement's card and key: its next payments are known exactly
+			if (r.adopt) db.prepare(`update expected_payments set card = ?, key = ?, merchant = ?, part_total = coalesce(?, part_total) where key = ?`).run(r.card, r.key, r.merchant, r.part?.total ?? null, r.adopt);
 			if (r.expected !== null) db.prepare(`update expected_payments set status = 'paid', expense_id = ? where id = ?`).run(exp, r.expected);
 			if (r.futuresOn)
 				for (const f of r.futures)

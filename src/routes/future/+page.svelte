@@ -18,6 +18,8 @@
 	import { openDiary } from '#lib/diary.svelte.js';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
+	import DealsList from '#lib/DealsList.svelte';
+	import type { Deal } from '#lib/installments.js';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import { foldable } from '#lib/fold.js';
 	import { dated, goalsTotal, planOf, type Goal, type GoalPlan, type GoalsTotal } from '#lib/goals.js';
@@ -35,7 +37,7 @@
 		name: string;
 		color: string;
 	}
-	let data = $state<{ people: Person[]; goals: Goal[]; categories: Category[]; tags: Tag[]; installments?: Installment[] } | null>(null);
+	let data = $state<{ people: Person[]; goals: Goal[]; categories: Category[]; tags: Tag[]; installments?: Installment[]; deals?: Deal[] } | null>(null);
 	// 2.12.2026: the list folds — by the month an expense is due, or by the group of its category; one tag at a time
 	let mode = $state<'all' | 'month' | 'group' | 'tiles'>('all');
 	/** the tile chosen in the year of tiles: its expenses stand under the tiles */
@@ -341,6 +343,9 @@
 			<h2>{t('future.family')}</h2>
 			{@render totals(family)}
 		</section>
+	{/if}
+	{#if data.deals?.length}
+		<DealsList deals={data.deals.filter((d) => ui.view === 'all' || d.personId === ui.view)} now={ui.now} categories={data.categories} people={data.people.map((p) => ({ id: p.id, name: p.name, tint: tint(p) }))} onClose={(ids) => act({ action: 'dealClose', ids })} />
 	{/if}
 	{#if data.goals.length}
 		<div class="tools">

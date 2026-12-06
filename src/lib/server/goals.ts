@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { listDeals } from './expenses.js';
 import { contribute, nextDue, type Goal } from '../goals.js';
 import { budgetMonth, evalAmount, isMonth } from '../money.js';
 import type { Installment } from '../frame.js';
@@ -28,7 +29,9 @@ export const getGoals = (db: Database.Database) => ({
 			`select id, month, category_id as categoryId, person_id as personId, merchant, amount, part_n as n, part_of as of, status from expected_payments
 			where month >= ? and status = 'open' order by month, merchant`
 		)
-		.all(budgetMonth(new Date(), getPeriod(db))) as Installment[]
+		.all(budgetMonth(new Date(), getPeriod(db))) as Installment[],
+	/** the deals themselves: what each still owes, paid so far, its end (6.12.2026) */
+	deals: listDeals(db, budgetMonth(new Date(), getPeriod(db)))
 });
 
 function money(v: unknown, what: string, allowZero: boolean): { expr: string | null; value: number } {

@@ -984,7 +984,7 @@
 	{#each [(data?.installments ?? []).filter((x) => x.categoryId === c.id && (personId === undefined || x.personId === personId))] as inst}
 		{#if inst.length}
 			<!-- a deal in parts expects a payment here: a part of the plan of its own, apart from the typed sum -->
-			<a class="ev inst" href="/statements" title={inst.map((x) => `${t('inst.of')}: ${x.merchant} ${x.n}/${x.of} · ${fmt(x.amount, i18n.locale)}`).join('\n')} aria-label="{t('inst.of')}: {inst.map((x) => `${x.merchant} ${x.n}/${x.of}`).join(', ')}"><CalendarClock size={11} />{inst.length === 1 ? `${inst[0].n}/${inst[0].of}` : `×${inst.length}`} <span class="num">{fmt(Math.round(inst.reduce((n, x) => n + x.amount, 0) / 100) * 100, i18n.locale)}</span></a>
+			<a class="ev inst" href="/future#installments" title={inst.map((x) => `${t('inst.of')}: ${x.merchant} ${x.n}/${x.of} · ${fmt(x.amount, i18n.locale)}`).join('\n')} aria-label="{t('inst.of')}: {inst.map((x) => `${x.merchant} ${x.n}/${x.of}`).join(', ')}"><CalendarClock size={11} />{inst.length === 1 ? `${inst[0].n}/${inst[0].of}` : `×${inst.length}`} <span class="num">{fmt(Math.round(inst.reduce((n, x) => n + x.amount, 0) / 100) * 100, i18n.locale)}</span></a>
 		{/if}
 	{/each}
 	<MarkFlag {...markOf(c)} personId={personId ?? null} />

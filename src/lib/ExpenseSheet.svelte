@@ -4,6 +4,8 @@
 	import Banknote from '@lucide/svelte/icons/banknote';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Split from '@lucide/svelte/icons/split';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import { splitPayments } from './installments.js';
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
 	import Money from './Money.svelte';
@@ -72,6 +74,17 @@
 	const others = $derived(people.filter((p) => p.id !== personId));
 	const newPart = (): PartDraft => ({ who: others[0]?.id ?? 'other', name: '', expr: '', returned: false });
 	const partSum = $derived(parts.reduce((n, p) => n + (evalAmount(p.expr) ?? 0), 0));
+	/**
+	 * A purchase in parts (6.12.2026, the owner: «расход, оплаченный тремя частями… чтобы я знал будущие расходы и сколько
+	 * осталось»): the sum is the purchase's, this month gets its first payment, the rest wait in their months. Only for
+	 * a new record; folded until asked for.
+	 */
+	let splitOpen = $state(false);
+	let nPay = $state(3);
+	const PAYS = [2, 3, 6, 12];
+	const pays = $derived(splitOpen && value ? splitPayments(value, nPay) : []);
+	/** what this record is: the purchase, or its first payment */
+	const own = $derived(pays.length ? pays[0] : (value ?? 0));
 	function openParts() {
 		partsOpen = true;
 		if (!parts.length) parts.push(newPart());
@@ -83,10 +96,11 @@
 		if (categoryId === null) return (problem = t('exp.need.category'));
 		const given = parts.filter((p) => p.expr.trim());
 		if (given.some((p) => !evalAmount(p.expr) || (p.who === 'other' && !p.name.trim()) || p.who === personId)) return (problem = t('part.check'));
-		if (partSum > value) return (problem = t('part.many'));
+		if (splitOpen && (!Number.isInteger(nPay) || nPay < 2 || nPay > 60)) return (problem = t('deal.payments'));
+		if (partSum > own) return (problem = t('part.many'));
 		busy = true;
 		const body = given.map((p) => ({ forPersonId: p.who === 'other' ? null : p.who, other: p.who === 'other' ? p.name.trim() : null, amount: evalAmount(p.expr), returned: p.returned }));
-		problem = await onSave({ ...(editing ? { id: from.entry.id } : {}), amountExpr: amount, categoryId, personId, date, note, cash, ...(editing || body.length ? { parts: body } : {}) });
+		problem = await onSave({ ...(editing ? { id: from.entry.id } : {}), amountExpr: amount, categoryId, personId, date, note, cash, ...(editing || body.length ? { parts: body } : {}), ...(splitOpen && !editing ? { installments: nPay } : {}) });
 		busy = false;
 		if (problem) return;
 		try {
@@ -101,6 +115,7 @@
 		note = '';
 		parts = [];
 		partsOpen = false;
+		splitOpen = false;
 		amountEl.focus();
 	}
 	const focus = (node: HTMLInputElement) => {
@@ -141,6 +156,23 @@
 
 	<label><span class="lbl">{t('exp.note')}</span><input maxlength="300" autocomplete="off" placeholder={t('exp.note.ph')} bind:value={note} /></label>
 
+	{#if !editing}
+		{#if !splitOpen}
+			<button type="button" class="partbtn" onclick={() => (splitOpen = true)}><CalendarClock size={16} /> {t('deal.split')}</button>
+		{:else}
+			<fieldset class="parts">
+				<legend><CalendarClock size={15} /> {t('deal.split')} <HelpIcon topic="future.deals" size={15} /><button type="button" class="px" aria-label={t('part.remove')} title={t('part.remove')} onclick={() => (splitOpen = false)}><X size={16} /></button></legend>
+				<p class="hint">{t('deal.splitHint')}</p>
+				<div class="prow npay">
+					<span>{t('deal.payments')}</span>
+					{#each PAYS as k (k)}<button type="button" class="chip" class:on={nPay === k} aria-pressed={nPay === k} onclick={() => (nPay = k)}>{k}</button>{/each}
+					<input class="num" type="number" min="2" max="60" aria-label={t('deal.payments')} bind:value={nPay} />
+				</div>
+				{#if pays.length > 1}<p class="hint split">{t('deal.preview')}: <b><Money value={pays[0]} /></b> · {t('deal.rest')} {pays.length - 1} × <Money value={pays[1]} /></p>{/if}
+			</fieldset>
+		{/if}
+	{/if}
+
 	{#if !partsOpen}
 		<button type="button" class="partbtn" onclick={openParts}><Split size={16} /> {t('part.title')}</button>
 	{:else}
@@ -161,7 +193,7 @@
 			{/each}
 			<div class="pfoot">
 				<button type="button" class="padd" onclick={() => parts.push(newPart())}><Plus size={14} /> {t('part.add')}</button>
-				{#if value}<span class:bad-t={partSum > value}>{t('part.own')}: <Money value={value - partSum} /></span>{/if}
+				{#if value}<span class:bad-t={partSum > own}>{t('part.own')}: <Money value={own - partSum} /></span>{/if}
 			</div>
 		</fieldset>
 	{/if}
@@ -372,6 +404,40 @@
 		margin: 0;
 		color: var(--muted);
 		font-size: 13px;
+	}
+	.partbtn {
+		align-self: flex-start;
+	}
+	/* the number of payments: the usual ones a tap, any other typed */
+	.prow.npay {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		font-size: 14px;
+	}
+	.npay .chip {
+		min-width: 40px;
+		min-height: 34px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		cursor: pointer;
+	}
+	.npay .chip.on {
+		border-color: var(--text);
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 600;
+	}
+	.npay input {
+		width: 4.5em;
+		min-height: 34px;
+	}
+	.hint.split {
+		margin: 6px 0 0;
+		color: var(--text);
 	}
 	.prow {
 		display: grid;

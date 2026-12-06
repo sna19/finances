@@ -68,6 +68,8 @@ export interface Row {
 	repeat: { prev: number | null; changed: boolean } | null;
 	/** the expected payment it closes */
 	expected: number | null;
+	/** a deal in parts written by hand (its key «manual:<id>») this line is a payment of: the deal takes the statement's key */
+	adopt: string | null;
 	futures: Future[];
 	futuresOn: boolean;
 	decision: 'take' | 'skip' | null;

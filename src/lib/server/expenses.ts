@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
-import { evalAmount, isMonth } from '../money.js';
+import { addMonths, evalAmount, isMonth } from '../money.js';
+import { dealsOf, splitPayments, type ExpectedRow } from '../installments.js';
 import type { Expense, ExpensePart } from '../month.js';
 import { InputError } from './budget.js';
 import { assertOpen } from './months.js';
@@ -104,7 +105,13 @@ export function saveExpense(db: Database.Database, b: Record<string, unknown>): 
 	if (!isDate(date)) throw new InputError('Дата — день месяца');
 	const note = b.note === undefined ? (old?.note ?? null) : String(b.note ?? '').trim().slice(0, 300) || null;
 	const cash = b.cash === undefined ? (old?.cash ?? 0) : b.cash ? 1 : 0;
-	const parts = b.parts === undefined ? null : readParts(db, b.parts, pid, amount);
+	// a purchase in parts written by hand (6.12.2026): the sum typed is the purchase's, this month gets its first payment
+	const n = old || b.installments === undefined || b.installments === null ? 0 : Number(b.installments);
+	if (n && (!Number.isInteger(n) || n < 2 || n > 60)) throw new InputError('Платежей — от 2 до 60');
+	if (n && amount < 0) throw new InputError('Возврат не бывает в рассрочку');
+	const pays = n ? splitPayments(amount, n) : [];
+	const pay = n ? pays[0] : amount;
+	const parts = b.parts === undefined ? null : readParts(db, b.parts, pid, pay);
 	if (old && parts === null) {
 		const had = partsOf(db, old.id);
 		// the parts stay with the record: who they are for is checked again against its payer and sum
@@ -113,7 +120,12 @@ export function saveExpense(db: Database.Database, b: Record<string, unknown>): 
 	let id = old?.id ?? 0;
 	db.transaction(() => {
 		if (old) db.prepare('update expenses set date = ?, category_id = ?, person_id = ?, amount_expr = ?, amount = ?, note = ?, cash = ? where id = ?').run(date, cat.id, pid, text, amount, note, cash, old.id);
-		else id = Number(db.prepare('insert into expenses (month, date, category_id, person_id, amount_expr, amount, note, cash) values (?, ?, ?, ?, ?, ?, ?, ?)').run(month, date, cat.id, pid, text, amount, note, cash).lastInsertRowid);
+		else id = Number(db.prepare('insert into expenses (month, date, category_id, person_id, amount_expr, amount, note, cash) values (?, ?, ?, ?, ?, ?, ?, ?)').run(month, date, cat.id, pid, n ? String(pay / 100) : text, pay, n ? `${note ? `${note} · ` : ''}1/${n}` : note, cash).lastInsertRowid);
+		if (n) {
+			const what = note || (db.prepare('select name from categories where id = ?').get(cat.id) as { name: string }).name;
+			const put = db.prepare(`insert into expected_payments (month, category_id, person_id, card, key, merchant, amount, part_n, part_of, part_total) values (?, ?, ?, null, ?, ?, ?, ?, ?, ?)`);
+			pays.slice(1).forEach((a, i) => put.run(addMonths(month as string, i + 1), cat.id, pid, `manual:${id}`, what.slice(0, 120), a, i + 2, n, amount));
+		}
 		if (parts !== null) {
 			db.prepare('delete from expense_parts where expense_id = ?').run(id);
 			const put = db.prepare('insert into expense_parts (expense_id, for_person_id, other, amount, returned) values (?, ?, ?, ?, ?)');
@@ -130,7 +142,27 @@ export function deleteExpense(db: Database.Database, id: unknown) {
 	if (!old) return;
 	assertOpen(db, old.month);
 	db.transaction(() => {
+		// a purchase in parts written by hand goes with its payments still waited for
+		db.prepare(`delete from expected_payments where key = ? and status = 'open'`).run(`manual:${old.id}`);
 		db.prepare('delete from expenses where id = ?').run(old.id);
 		refact(db, old.categoryId, old.personId, old.month);
 	})();
+}
+
+/** The deals in parts: every deal with a payment still waited for, and those ended in the last two months */
+export function listDeals(db: Database.Database, now: string) {
+	const rows = db
+		.prepare(
+			`select id, month, category_id as categoryId, person_id as personId, card, key, merchant, amount, part_n as n, part_of as "of", part_total as total, status
+			from expected_payments where status in ('open', 'paid') order by part_n`
+		)
+		.all() as ExpectedRow[];
+	return dealsOf(rows).filter((d) => d.next || d.last >= addMonths(now, -2));
+}
+
+/** A deal paid off early, or one that will not come: its payments are waited for no more */
+export function closeDeal(db: Database.Database, ids: unknown) {
+	if (!Array.isArray(ids) || !ids.every((x) => Number.isInteger(x))) throw new InputError('Платежи сделки — списком');
+	const put = db.prepare(`update expected_payments set status = 'closed' where id = ? and status = 'open'`);
+	db.transaction(() => ids.forEach((id) => put.run(id)))();
 }
