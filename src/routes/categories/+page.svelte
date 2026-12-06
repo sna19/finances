@@ -44,8 +44,10 @@
 	import { foldable } from '#lib/fold.js';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
-	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type Installment, type PersonFrame, type TagCell } from '#lib/frame.js';
+	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type Installment, type PersonFrame, type TagCell } from '#lib/frame.js';
 	import { fmt, periodOf } from '#lib/money.js';
+	import MonthBalance, { type BalanceCol } from '#lib/MonthBalance.svelte';
+	import RecordsSheet from '#lib/RecordsSheet.svelte';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -162,14 +164,6 @@
 	const shown = $derived(ui.view === 'all' ? tframes : tframes.filter((f) => f.personId === ui.view));
 	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, received: 0, charged: 0, settled: 0, future: 0 };
 	const balanceOf = (f: PersonFrame) => frameBalance(f, moneyOf(f.personId).income, moneyOf(f.personId).charged);
-	const family = $derived(
-		frameBalance(
-			{ plan: frames.reduce((s, f) => s + f.plan, 0), fact: frames.reduce((s, f) => s + f.fact, 0) },
-			// what one passed to the other is not the family's income
-			(data?.money ?? []).reduce((s, m) => s + m.income - m.received, 0),
-			(data?.money ?? []).reduce((s, m) => s + m.charged, 0)
-		)
-	);
 	const person = (id: number) => data?.people.find((p) => p.id === id);
 	// paid once in several months: outside its months the row is switched off — dimmed, with the month it comes next
 	const off = (c: Category) => !isTemplate(ui.month) && !dueIn(c, ui.month);
@@ -500,6 +494,37 @@
 		const bs = shownPeople.map((p) => balanceOf(full(p.id)));
 		return bs.some((b) => b.charged) ? bs.reduce((n, b) => n + b.unsorted, 0) : null;
 	});
+	/**
+	 * The month's balance on top: income against expenses for each one shown and for the family. «За кого» — the
+	 * expenses after the parts: a part paid for the other is the other's, a part for someone outside leaves.
+	 */
+	const cellFact = (cs: Cell[], pid: number) => cs.filter((c) => c.personId === pid).reduce((n, c) => n + (c.fact ?? 0), 0);
+	const balanceCols = $derived.by((): BalanceCol[] => {
+		const raw = data?.cells ?? [];
+		const cols = shownPeople.map((p) => {
+			const paid = full(p.id).fact;
+			return { key: String(p.id), name: p.name, tint: tint(p), income: moneyOf(p.id).income, plan: full(p.id).plan, paid, whom: paid + cellFact(parted.cells, p.id) - cellFact(raw, p.id) };
+		});
+		if (cols.length < 2) return cols;
+		const sum = (k: 'plan' | 'paid' | 'whom') => cols.reduce((n, c) => n + c[k], 0);
+		// what one passed to the other is not the family's income
+		const income = shownPeople.reduce((n, p) => n + moneyOf(p.id).income - moneyOf(p.id).received, 0);
+		return [...cols, { key: 'all', name: t('view.all'), income, plan: sum('plan'), paid: sum('paid'), whom: sum('whom') }];
+	});
+	const shownIds = $derived(new Set(shownPeople.map((p) => p.id)));
+	const outsideShown = $derived(parted.outside.filter((o) => shownIds.has(o.payerId)).reduce((n, o) => n + o.amount, 0));
+
+	/** what a category's sum is made of — or a group's: a sheet from the bottom with its records and the typed rest */
+	let recSheet = $state<{ id: number; catIds: number[]; personIds: number[]; title: string; sub: string } | null>(null);
+	function openRecords(catId: number, personId?: number) {
+		const c = data?.categories.find((x) => x.id === catId);
+		if (!c) return;
+		const catIds = c.isGroup ? (data?.categories ?? []).filter((x) => x.parentId === c.id && !x.isGroup).map((x) => x.id) : [c.id];
+		const personIds = personId !== undefined ? [personId] : shownPeople.map((p) => p.id);
+		const sub = [monthName(ui.month), personId !== undefined && (data?.people.length ?? 0) > 1 ? person(personId)?.name : ''].filter(Boolean).join(' · ');
+		recSheet = { id: c.id, catIds, personIds, title: c.name, sub };
+	}
+
 	/** the month's last day has passed: its statements are due */
 	const monthEnded = $derived.by(() => {
 		const d = new Date();
@@ -554,6 +579,10 @@
 		}
 	}
 	function showRecords(catId: number) {
+		openRecords(catId);
+	}
+	function toJournal(catId: number) {
+		recSheet = null;
 		journalOnly = catId;
 		document.getElementById('journal')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
@@ -669,29 +698,6 @@
 	}
 </script>
 
-{#snippet money(b: FrameBalance, withIncome: boolean, future = 0)}
-	<dl class="sum">
-		<div><dt>{t('frame.income')}</dt><dd class="num">{fmt(b.income, i18n.locale)}</dd></div>
-		<div><dt>{t('frame.plan')}</dt><dd class="num">{fmt(b.plan, i18n.locale)}</dd></div>
-		<div>
-			<dt>{b.free < 0 ? t('frame.over') : t('frame.free')}</dt>
-			<dd class="num {sign(b.free)}">{fmt(b.free, i18n.locale, { sign: true })}</dd>
-		</div>
-		<div class="sep"><dt>{t('frame.fact')}</dt><dd class="num">{fmt(b.fact, i18n.locale)}</dd></div>
-		<div><dt>{t('frame.left')}</dt><dd class="num {sign(b.left)}">{fmt(b.left, i18n.locale, { sign: true })}</dd></div>
-	</dl>
-	{#if b.charged}
-		<p class="note">
-			{t('frame.charged')}: <span class="num">{fmt(b.charged, i18n.locale)}</span>{#if b.unsorted}
-				{' — '}<span class="num">{fmt(Math.abs(b.unsorted), i18n.locale)}</span> {b.unsorted > 0 ? t('frame.unsorted') : t('frame.oversorted')}{/if}
-			<HelpIcon topic="frame.charged" size={15} />
-		</p>
-	{:else if withIncome && !b.income}
-		<p class="note">{t('frame.noIncome')}</p>
-	{/if}
-	{#if future}<p class="note"><a href="/future">{t('frame.future')}</a>: <span class="num">{fmt(future, i18n.locale)}</span></p>{/if}
-{/snippet}
-
 {#snippet block(f: PersonFrame)}
 	{@const p = person(f.personId)}
 	{@const mine = data?.categories ?? []}
@@ -699,7 +705,6 @@
 		<header>
 			<h2><span class="dot"></span>{p?.name} <HelpIcon topic="frame.income" /></h2>
 		</header>
-		{@render money(balanceOf(full(f.personId)), true, moneyOf(f.personId).future)}
 
 		{#if !mine.length}
 			<p class="note">{t('frame.empty')}</p>
@@ -727,7 +732,7 @@
 								{@render whomMark(gr)}
 							</span>
 							<span class="r num"><Money value={g.plan} /></span>
-							<span class="r num"><Money value={g.fact} /></span>
+							<span class="r num">{#if g.fact}<button class="sumbtn" aria-label="{t('rec.of')}: {gr.name}" title={t('rec.of')} onclick={() => openRecords(gr.id, f.personId)}><Money value={g.fact} /></button>{:else}<Money value={g.fact} />{/if}</span>
 							<span class="r num left {sign(g.plan - g.fact)}">{#if g.plan || g.fact}<Money value={g.plan - g.fact} sign />{/if}</span>
 							<span class="gtools">
 								<button class="icon gadd" aria-label="{t('cat.add')}: {gr.name}" onclick={() => addCategory(f.personId, gr.id)}><Plus size={16} /></button>
@@ -972,7 +977,7 @@
 			<a class="ev inst" href="/statements" title={inst.map((x) => `${t('inst.of')}: ${x.merchant} ${x.n}/${x.of} · ${fmt(x.amount, i18n.locale)}`).join('\n')} aria-label="{t('inst.of')}: {inst.map((x) => `${x.merchant} ${x.n}/${x.of}`).join(', ')}"><CalendarClock size={11} />{inst.length === 1 ? `${inst[0].n}/${inst[0].of}` : `×${inst.length}`} <span class="num">{fmt(Math.round(inst.reduce((n, x) => n + x.amount, 0) / 100) * 100, i18n.locale)}</span></a>
 		{/if}
 	{/each}
-	{#if records(c.id, personId).length}<button class="tg rec" title={t('exp.count')} aria-label="{t('exp.count')}: {c.name}" onclick={() => showRecords(c.id)}><ReceiptText size={12} />{records(c.id, personId).length}</button>{/if}
+	{#if records(c.id, personId).length}<button class="tg rec" title={t('exp.count')} aria-label="{t('exp.count')}: {c.name}" onclick={() => openRecords(c.id, personId)}><ReceiptText size={12} />{records(c.id, personId).length}</button>{/if}
 	{#if cellsOf(c.id, personId).length}
 		{@const done = isPaid(c.id, personId)}
 		<button class="paid" class:on={done} role="checkbox" aria-checked={done} aria-label="{t('cat.paid')}: {c.name}" title={t('cat.paid')} disabled={monthClosed} onclick={() => togglePaid(c.id, personId)}>{#if done}<Check size={13} />{/if}</button>
@@ -1044,8 +1049,8 @@
 								{@render whomMark(gr)}
 							</span>
 							{#each g.plan as x, i (i)}<span class="r num pc">{#if x}<Money value={x} />{/if}</span>{/each}
-							{#each g.fact as x, i (i)}<span class="r num fc">{#if x}<Money value={x} />{/if}</span>{/each}
-							<span class="r num tn"><Money value={sum(val === 'plan' ? g.plan : g.fact)} /></span>
+							{#each g.fact as x, i (i)}<span class="r num fc">{#if x}<button class="sumbtn" aria-label="{t('rec.of')}: {gr.name}" title={t('rec.of')} onclick={() => openRecords(gr.id, tframes[i].personId)}><Money value={x} /></button>{/if}</span>{/each}
+							<span class="r num tn">{#if val !== 'plan' && sum(g.fact)}<button class="sumbtn" aria-label="{t('rec.of')}: {gr.name}" title={t('rec.of')} onclick={() => openRecords(gr.id)}><Money value={sum(g.fact)} /></button>{:else}<Money value={sum(val === 'plan' ? g.plan : g.fact)} />{/if}</span>
 							<span class="r num tw {sign(sum(g.plan) - sum(g.fact))}">{#if sum(g.plan) || sum(g.fact)}<Money value={sum(g.plan) - sum(g.fact)} sign />{/if}</span>
 							<span class="gtools">
 								<button class="icon gadd" aria-label="{t('cat.add')}: {gr.name}" onclick={() => addCategory(frames[0].personId, gr.id)}><Plus size={16} /></button>
@@ -1123,6 +1128,12 @@
 {#if data}
 	<ViewSwitch people={data.people} />
 	{#if tplMode}<p class="note tplnote">{t('tpl.hint')} <HelpIcon topic="categories.templates" size={15} /></p>{/if}
+	{#if data.categories.length && !tplMode}
+		<MonthBalance cols={balanceCols} charged={shownPeople.reduce((n, p) => n + moneyOf(p.id).charged, 0)} fact={shownPeople.reduce((n, p) => n + full(p.id).fact, 0)} outside={outsideShown} future={shownPeople.reduce((n, p) => n + moneyOf(p.id).future, 0)} anyParts={(data.expenses ?? []).some((e) => e.parts?.length)} />
+	{/if}
+	{#if data.categories.length && !tplMode}
+		<MonthCard month={data.month} categories={data.categories} people={sheetPeople} onChanged={() => load()} state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
+	{/if}
 	{#if terms.length && !tplMode}
 		<section class="card terms" use:foldable={'cat:terms'}>
 			<h2><Clock size={18} /> {t('term.title.many')} <HelpIcon topic="categories.term" /></h2>
@@ -1140,9 +1151,6 @@
 				{/each}
 			</ul>
 		</section>
-	{/if}
-	{#if data.categories.length && !tplMode}
-		<MonthCard month={data.month} categories={data.categories} people={sheetPeople} onChanged={() => load()} state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
 	{/if}
 	{#if data.categories.length}
 		{#if dueLeft.length && !planLocked && !tplMode}
@@ -1175,12 +1183,6 @@
 			</div>
 		{/each}
 	</section>
-	{/if}
-	{#if ui.view === 'all' && !tplMode}
-		<section class="card" use:foldable={'cat:family'}>
-			<h2>{t('frame.family')}</h2>
-			{@render money(family, false, (data?.money ?? []).reduce((s, m) => s + m.future, 0))}
-		</section>
 	{/if}
 	{#if data.categories.length}{@render whomCard()}{/if}
 	{#if ui.view === 'all' && settlement && anyShared && !tplMode}
@@ -1251,6 +1253,10 @@
 	{/if}
 {/if}
 
+{#if recSheet && data}
+	{@const r = recSheet}
+	<RecordsSheet title={r.title} sub={r.sub} catIds={r.catIds} personIds={r.personIds} categories={data.categories} cells={data.cells} expenses={data.expenses} people={sheetPeople} locked={monthClosed} onEdit={(e) => ((recSheet = null), (expense = e))} onJournal={r.catIds.length === 1 ? () => toJournal(r.id) : undefined} onClose={() => (recSheet = null)} />
+{/if}
 {#if expense && data}
 	{#key expense}
 		<ExpenseSheet entry={expense} categories={data.categories} people={sheetPeople} recent={recentCats} day={expenseDay} onSave={saveExpense} onDelete={(id) => act({ action: 'expenseDelete', id })} onClose={() => (expense = null)} />
@@ -2850,5 +2856,21 @@
 		.prow > .left {
 			display: none;
 		}
+	}
+	/* a sum that opens what it is made of: it reads as a figure, a tap shows its records */
+	.sumbtn {
+		padding: 2px 4px;
+		margin: -2px -4px;
+		border: none;
+		border-radius: 6px;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-decoration: underline dotted var(--muted);
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	.sumbtn:hover {
+		background: var(--surface-2);
 	}
 </style>

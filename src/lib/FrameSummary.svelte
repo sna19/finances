@@ -144,7 +144,7 @@
 							{#each g.items as l (l.id)}
 								<li class="row c">
 									<span class="name"><bdi class="bidi">{l.name}</bdi>{#if onRecords && hasRecords?.(l.id)}<button class="rec" aria-label="{t('exp.count')}: {l.name}" title={t('exp.count')} onclick={() => onRecords(l.id)}><ReceiptText size={14} /></button>{/if}</span>
-									<span class="n amt"><Money value={l.fact} /></span>
+									<span class="n amt">{#if onRecords && l.fact}<button class="sumbtn" aria-label="{t('rec.of')}: {l.name}" title={t('rec.of')} onclick={() => onRecords(l.id)}><Money value={l.fact} /></button>{:else}<Money value={l.fact} />{/if}</span>
 									<span class="n pct num">{pct(l.fact)}</span>
 									<span class="sub">
 										{#if people.length > 1 && l.parts.filter((v) => v > 0).length > 1}
@@ -155,6 +155,7 @@
 								</li>
 							{/each}
 							{#if g.quiet}<li class="quiet">{t('sum.quiet')}: {g.quiet}</li>{/if}
+							{#if onRecords && g.fact && g.id > 0}<li class="allrec"><button class="sumbtn" onclick={() => onRecords(g.id)}><ReceiptText size={14} /> {t('rec.group')}</button></li>{/if}
 						</ul>
 					{/if}
 				</li>
@@ -483,5 +484,28 @@
 	.quiet {
 		padding: 6px 4px;
 		padding-inline-start: 26px;
+	}
+	.sumbtn {
+		padding: 2px 4px;
+		margin: -2px -4px;
+		border: none;
+		border-radius: 6px;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-decoration: underline dotted var(--muted);
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	.allrec {
+		padding: 6px 0 2px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.allrec .sumbtn {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		margin: 0;
 	}
 </style>

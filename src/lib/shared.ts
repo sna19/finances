@@ -149,8 +149,9 @@ export function assignParts(cells: Cell[], expenses: Expense[], mode: 'whom' | '
 	for (const e of expenses)
 		for (const p of e.parts ?? []) {
 			// a part the other has already put in (into the common account, say) is owed no more
-			if (p.forPersonId !== null && !p.returned) lent.set(e.personId, (lent.get(e.personId) ?? 0) + p.amount);
-			else outside.push({ categoryId: e.categoryId, payerId: e.personId, other: p.other ?? '', amount: p.amount, returned: p.returned });
+			if (p.forPersonId !== null) {
+				if (!p.returned) lent.set(e.personId, (lent.get(e.personId) ?? 0) + p.amount);
+			} else outside.push({ categoryId: e.categoryId, payerId: e.personId, other: p.other ?? '', amount: p.amount, returned: p.returned });
 			if (mode === 'paid') continue;
 			const from = cell(e.categoryId, e.personId);
 			from.fact = (from.fact ?? 0) - p.amount;

@@ -63,6 +63,8 @@ describe('a payment made partly for someone else', () => {
 		saveExpense(db, { id, parts: [{ forPersonId: a.id, amount: 300000, returned: true }, { other: 'Сосед', amount: 300000, returned: true }] });
 		const q = assignParts(getFrame(db, M).cells, listExpenses(db, M));
 		expect(q.lent.get(b.id)).toBeUndefined();
+		// …and he is not someone outside the budget: only the neighbour is listed apart
+		expect(q.outside.map((o) => o.other)).toEqual(['Сосед']);
 		expect(q.cells.find((c) => c.categoryId === tax && c.personId === a.id)!.fact).toBe(300000);
 		saveExpense(db, { id, parts: [] });
 		expect(listExpenses(db, M).find((e) => e.id === id)!.parts).toBeUndefined();
