@@ -1,8 +1,9 @@
 <script lang="ts">
 	import X from '@lucide/svelte/icons/x';
 	import RichText from './RichText.svelte';
+	import HelpIcon from './help/HelpIcon.svelte';
 	import { DIARY_KINDS } from './diary.js';
-	import { closeDiary, diary } from './diary.svelte.js';
+	import { closeDiary, diary, loadMarks, marks } from './diary.svelte.js';
 	import { t } from './i18n.svelte.js';
 	import { api, ui } from './ui.svelte.js';
 
@@ -19,6 +20,13 @@
 	$effect(() => {
 		if (diary.open) ((body = diary.body), (problem = null));
 	});
+	// the marks every screen shows: read at first and whenever the diary changes
+	$effect(() => {
+		void diary.version;
+		void loadMarks();
+	});
+	/** marked before and still waiting: the new mark is one more, and the earlier are a tap away */
+	const before = $derived(diary.open && !diary.id && diary.parentId === null && diary.subject ? (marks.open[diary.subject] ?? 0) : 0);
 	const answer = $derived(diary.parentId !== null);
 	async function save() {
 		busy = true;
@@ -43,7 +51,7 @@
 	<div class="backdrop" role="presentation" onclick={closeDiary}></div>
 	<div class="sheet" role="dialog" aria-label={t('diary.write')}>
 		<header>
-			<b>{diary.id ? t('diary.edit') : answer ? t('diary.answer') : t('diary.write')}</b>
+			<b>{diary.id ? t('diary.edit') : answer ? t('diary.answer') : t('diary.write')}{#if diary.focus}{' '}<HelpIcon topic="diary.mark" size={15} />{/if}</b>
 			<button class="link" onclick={closeDiary}>{t('cancel')}</button>
 		</header>
 		{#if !answer}
@@ -55,11 +63,12 @@
 			<p class="hint">{t(`diary.kind.${diary.kind}.hint`)}</p>
 		{/if}
 		{#key `${diary.id}|${diary.parentId}|${diary.subject}`}
-			<RichText value={diary.body} label={t('diary.write')} placeholder={answer ? t('diary.answer.ph') : t('diary.ph')} onChange={(html) => (body = html)} />
+			<RichText autofocus={diary.focus} value={diary.body} label={t('diary.write')} placeholder={answer ? t('diary.answer.ph') : t('diary.ph')} onChange={(html) => (body = html)} />
 		{/key}
 		{#if !answer}
 			{#if diary.subject && diary.label}
 				<p class="about"><span>{t('diary.about')}</span> <b>{diary.label}</b><button aria-label={t('diary.about.drop')} title={t('diary.about.drop')} onclick={() => ((diary.subject = null), (diary.label = null))}><X size={14} /></button></p>
+				{#if before}<p class="before">{t('mark.before')}: {before} · <a href="/diary?subject={encodeURIComponent(diary.subject)}" onclick={closeDiary}>{t('mark.open')}</a></p>{/if}
 			{:else if subjects.length}
 				<label class="pick">
 					<span>{t('diary.about')}</span>
@@ -142,6 +151,15 @@
 	.seg button.on {
 		background: var(--surface);
 		font-weight: 700;
+	}
+	.before {
+		margin: -4px 0 0;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.before a {
+		color: inherit;
+		font-weight: 600;
 	}
 	.hint {
 		margin: -4px 0 0;

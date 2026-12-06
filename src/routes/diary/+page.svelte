@@ -11,7 +11,10 @@
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { DIARY_KINDS, isTask, type DiaryEntry, type DiaryKind } from '#lib/diary.js';
-	import { diary, openDiary } from '#lib/diary.svelte.js';
+	import { diary, loadMarks, openDiary } from '#lib/diary.svelte.js';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import X from '@lucide/svelte/icons/x';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
 	import { api, ui } from '#lib/ui.svelte.js';
@@ -40,7 +43,15 @@
 	let onlyOpen = $state(false);
 	let archived = $state(false);
 	let panel = $state(false);
-	const filter = () => ({ q, kind, open: onlyOpen ? '1' : '', archived: archived ? '1' : '' });
+	/** one thing's marks and words (6.12.2026): «/diary?subject=category:12@2026-11» — from a mark's composer */
+	const subject = $derived(page.url.searchParams.get('subject') ?? '');
+	let subjectLabel = $state<string | null>(null);
+	$effect(() => {
+		const s = subject;
+		subjectLabel = null;
+		if (s) void api(`/api/diary?label=${encodeURIComponent(s)}`).then((r: { label: string } | null) => (subjectLabel = r?.label ?? s), () => (subjectLabel = s));
+	});
+	const filter = () => ({ q, kind, open: onlyOpen ? '1' : '', archived: archived ? '1' : '', subject });
 	async function load() {
 		try {
 			data = await api(`/api/diary?${new URLSearchParams(filter())}`);
@@ -53,6 +64,7 @@
 		try {
 			data = await api('/api/diary', { ...body, filter: filter() });
 			problem = null;
+			void loadMarks();
 		} catch (e) {
 			problem = (e as Error).message;
 		}
@@ -60,6 +72,7 @@
 	// read at first, and again whenever the diary changes anywhere (the composer saved something)
 	$effect(() => {
 		void diary.version;
+		void subject;
 		void load();
 	});
 	let typing: ReturnType<typeof setTimeout> | undefined;
@@ -177,6 +190,9 @@
 		<button class="filt" class:on={panel || active > 0 || archived} aria-expanded={panel} aria-label={t('diary.filters')} title={t('diary.filters')} onclick={() => (panel = !panel)}><SlidersHorizontal size={18} />{#if active}<b>{active}</b>{/if}</button>
 		<button class="write" onclick={() => openDiary()}><Plus size={16} /> {t('diary.write')}</button>
 	</div>
+	{#if subject}
+		<p class="only"><span>{t('mark.only')}:</span> <button onclick={() => goto('/diary')} aria-label="{t('mark.only.drop')}: {subjectLabel ?? ''}" title={t('mark.only.drop')}><bdi>{subjectLabel ?? '…'}</bdi> <X size={13} /></button></p>
+	{/if}
 	{#if panel}
 		<div class="chips" role="radiogroup" aria-label={t('diary.kind')}>
 			<button role="radio" aria-checked={!kind} class:on={!kind} onclick={() => ((kind = ''), load())}>{t('diary.all')}</button>
@@ -189,7 +205,7 @@
 	{/if}
 
 	{#if !shown.length}
-		<p class="note">{q.trim() || kind || onlyOpen ? t('diary.none') : t('diary.empty')}</p>
+		<p class="note">{q.trim() || kind || onlyOpen || subject ? t('diary.none') : t('diary.empty')}</p>
 	{/if}
 	{#each days as d (d.day)}
 		<h3 class="day">{dayName(d.day)}</h3>
@@ -199,6 +215,28 @@
 
 
 <style>
+	.only {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 0 0 10px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.only button {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 32px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 16px;
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
+		cursor: pointer;
+	}
 	.head {
 		margin-bottom: 12px;
 	}

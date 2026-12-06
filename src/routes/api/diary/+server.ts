@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError, listPeople } from '#lib/server/budget.js';
-import { archiveEntry, deleteEntry, listDiary, openCount, saveEntry, setDone, subjectNow, type DiaryFilter } from '#lib/server/diary.js';
+import { archiveEntry, deleteEntry, listDiary, openCount, openSubjects, saveEntry, setDone, subjectNow, type DiaryFilter } from '#lib/server/diary.js';
 
 const filterOf = (p: URLSearchParams | Record<string, unknown>): DiaryFilter => {
 	const get = (k: string) => (p instanceof URLSearchParams ? p.get(k) : (p[k] as string | undefined)) ?? null;
@@ -19,10 +19,11 @@ const view = (f: DiaryFilter) => {
 	};
 };
 
-/** GET ?q=&kind=&open=1&subject=&archived=1 — the diary's threads; ?label=expense:12 — what a subject is called */
+/** GET ?q=&kind=&open=1&subject=&archived=1 — the diary's threads; ?label=expense:12 — what a subject is called; ?flags=1 — what is marked and waits */
 export function GET({ url }) {
 	const label = url.searchParams.get('label');
 	if (label) return json(subjectNow(getSqlite(), label));
+	if (url.searchParams.get('flags') === '1') return json(openSubjects(getSqlite()));
 	return json(view(filterOf(url.searchParams)));
 }
 

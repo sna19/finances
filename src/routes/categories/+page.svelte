@@ -26,6 +26,8 @@
 	import { foldStore } from '#lib/groups.js';
 	import Money from '#lib/Money.svelte';
 	import Comment from '#lib/Comment.svelte';
+	import MarkFlag from '#lib/MarkFlag.svelte';
+	import { categoryLabel, categorySubject } from '#lib/diary.js';
 	import { catKey, cellKey, comments, loadComments, saveComment } from '#lib/comments.svelte.js';
 	import { assignParts, familyByGroup, purposeOf, purposeSums, settle, sharedPaid, withoutParts, type Purpose, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
@@ -697,6 +699,12 @@
 		const id = more.id;
 		if (await act({ action: 'category', id, ...patch })) more = patch.archived ? null : (data?.categories.find((c) => c.id === id) ?? null);
 	}
+	/** a category's or a group's mark «to deal with» in the month (6.12.2026): the month's mark, and one written without a month */
+	const markCat = (id: number) => {
+		const c = data?.categories.find((x) => x.id === id);
+		return c ? markOf(c) : undefined;
+	};
+	const markOf = (c: Category) => ({ subjects: [categorySubject(c.id, ui.month), `category:${c.id}`], label: categoryLabel(c.name, c.parentId === null ? null : data?.categories.find((x) => x.id === c.parentId)?.name, ui.month) });
 </script>
 
 {#snippet block(f: PersonFrame)}
@@ -731,6 +739,7 @@
 								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
 								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" dir="auto" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
 								{@render whomMark(gr)}
+								<MarkFlag {...markOf(gr)} personId={f.personId} />
 							</span>
 							<span class="r num"><Money value={g.plan} /></span>
 							<span class="r num">{#if g.fact}<button class="sumbtn" aria-label="{t('rec.of')}: {gr.name}" title={t('rec.of')} onclick={() => openRecords(gr.id, f.personId)}><Money value={g.fact} /></button>{:else}<Money value={g.fact} />{/if}</span>
@@ -978,6 +987,7 @@
 			<a class="ev inst" href="/statements" title={inst.map((x) => `${t('inst.of')}: ${x.merchant} ${x.n}/${x.of} · ${fmt(x.amount, i18n.locale)}`).join('\n')} aria-label="{t('inst.of')}: {inst.map((x) => `${x.merchant} ${x.n}/${x.of}`).join(', ')}"><CalendarClock size={11} />{inst.length === 1 ? `${inst[0].n}/${inst[0].of}` : `×${inst.length}`} <span class="num">{fmt(Math.round(inst.reduce((n, x) => n + x.amount, 0) / 100) * 100, i18n.locale)}</span></a>
 		{/if}
 	{/each}
+	<MarkFlag {...markOf(c)} personId={personId ?? null} />
 	{#if records(c.id, personId).length}<button class="tg rec" title={t('exp.count')} aria-label="{t('exp.count')}: {c.name}" onclick={() => openRecords(c.id, personId)}><ReceiptText size={12} />{records(c.id, personId).length}</button>{/if}
 	{#if cellsOf(c.id, personId).length}
 		{@const done = isPaid(c.id, personId)}
@@ -1048,6 +1058,7 @@
 								<button class="icon chev" aria-expanded={!shut(gr.id)} aria-label={gr.name} onclick={() => fold(gr.id)}><ChevronDown size={16} /></button>
 								<Comment text={comments.map[catKey(gr.id)]} onSave={(x) => saveComment(catKey(gr.id), x)}><input class="name" dir="auto" data-cat={gr.id} value={gr.name} maxlength="80" aria-label={t('cat.group')} onchange={(e) => rename(gr, e.currentTarget.value)} /></Comment>
 								{@render whomMark(gr)}
+								<MarkFlag {...markOf(gr)} />
 							</span>
 							{#each g.plan as x, i (i)}<span class="r num pc">{#if x}<Money value={x} />{/if}</span>{/each}
 							{#each g.fact as x, i (i)}<span class="r num fc">{#if x}<button class="sumbtn" aria-label="{t('rec.of')}: {gr.name}" title={t('rec.of')} onclick={() => openRecords(gr.id, tframes[i].personId)}><Money value={x} /></button>{/if}</span>{/each}
@@ -1256,7 +1267,7 @@
 
 {#if recSheet && data}
 	{@const r = recSheet}
-	<RecordsSheet title={r.title} sub={r.sub} catIds={r.catIds} personIds={r.personIds} categories={data.categories} cells={data.cells} expenses={data.expenses} people={sheetPeople} locked={monthClosed} onEdit={(e) => ((recSheet = null), (expense = e))} onJournal={r.catIds.length === 1 ? () => toJournal(r.id) : undefined} onClose={() => (recSheet = null)} />
+	<RecordsSheet title={r.title} sub={r.sub} catIds={r.catIds} personIds={r.personIds} categories={data.categories} cells={data.cells} expenses={data.expenses} people={sheetPeople} locked={monthClosed} onEdit={(e) => ((recSheet = null), (expense = e))} onJournal={r.catIds.length === 1 ? () => toJournal(r.id) : undefined} onClose={() => (recSheet = null)} mark={markCat(r.id)} />
 {/if}
 {#if expense && data}
 	{#key expense}

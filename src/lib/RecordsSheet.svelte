@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Sheet from './Sheet.svelte';
+	import MarkFlag from './MarkFlag.svelte';
+	import { expenseMark } from './diary.js';
 	import Money from './Money.svelte';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import Banknote from '@lucide/svelte/icons/banknote';
@@ -32,8 +34,10 @@
 		onEdit: (e: Expense) => void;
 		onJournal?: () => void;
 		onClose: () => void;
+		/** the mark «to deal with» of the category or the group itself */
+		mark?: { subjects: string[]; label: string };
 	}
-	let { title, sub, catIds, personIds, categories, cells, expenses, people, locked, onEdit, onJournal, onClose }: Props = $props();
+	let { title, sub, catIds, personIds, categories, cells, expenses, people, locked, onEdit, onJournal, onClose, mark }: Props = $props();
 
 	const name = (id: number) => categories.find((c) => c.id === id)?.name ?? '';
 	const who = (id: number) => people.find((p) => p.id === id);
@@ -65,7 +69,7 @@
 </script>
 
 <Sheet {title} sub={sub ? `${sub} · ${count(nRecs, 'rec.n')}` : count(nRecs, 'rec.n')} {onClose}>
-	<p class="total"><Money value={total} /> <HelpIcon topic="frame.records" size={16} /></p>
+	<p class="total"><Money value={total} /> <HelpIcon topic="frame.records" size={16} />{#if mark}<span class="whole"><MarkFlag {...mark} size={18} /></span>{/if}</p>
 	{#if !blocks.length}<p class="muted">{t('rec.none')}</p>{/if}
 	{#each blocks as b (b.id)}
 		{#if catIds.length > 1}<h3><bdi class="bidi">{name(b.id)}</bdi><Money value={b.total} /></h3>{/if}
@@ -86,6 +90,7 @@
 						<span class="a"><Money value={e.amount} /></span>
 						{#if !locked}<Pencil size={14} class="pen" />{/if}
 					</button>
+					<MarkFlag {...expenseMark(e, categories, people)} />
 				</li>
 			{/each}
 			{#each b.hand as h (h.pid)}
@@ -127,6 +132,14 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
+	}
+	li:not(.hand) {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+	.whole {
+		margin-inline-start: auto;
 	}
 	li + li {
 		border-top: 1px solid var(--line);

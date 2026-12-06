@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { DIARY_KINDS, isTask, parseSubject, type DiaryEntry, type DiaryKind } from '../diary.js';
+import { DIARY_KINDS, categoryLabel, expenseLabel, isTask, labelSum, parseSubject, type DiaryEntry, type DiaryKind } from '../diary.js';
 import { cleanRich, richText } from '../rich.js';
 import { InputError } from './budget.js';
 
@@ -9,9 +9,6 @@ const COLS = `id, created_at as createdAt, updated_at as updatedAt, person_id as
 	parent_id as parentId, done_at as doneAt, archived_at as archivedAt`;
 type Row = Omit<DiaryEntry, 'answers' | 'lastAt' | 'subjectHref' | 'subjectGone'>;
 
-/** whole shekels with a non-breaking space between the thousands: a label, not a number to count with */
-const sum = (agorot: number) => String(Math.round(agorot / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
-
 /** what a subject is called now and where it leads; null — the thing is no more */
 export function subjectNow(db: Database.Database, subject: string | null): { label: string; href: string } | null {
 	const s = parseSubject(subject);
@@ -19,16 +16,28 @@ export function subjectNow(db: Database.Database, subject: string | null): { lab
 	if (s.type === 'month') return { label: s.ref, href: `/categories?m=${s.ref}` };
 	if (s.type === 'category') {
 		const c = db.prepare('select c.name, p.name as parent from categories c left join categories p on p.id = c.parent_id where c.id = ?').get(Number(s.ref)) as { name: string; parent: string | null } | undefined;
-		return c ? { label: c.parent ? `${c.parent} › ${c.name}` : c.name, href: '/categories' } : null;
+		return c ? { label: categoryLabel(c.name, c.parent, s.month), href: s.month ? `/categories?m=${s.month}` : '/categories' } : null;
 	}
 	if (s.type === 'goal') {
 		const g = db.prepare('select name, amount from goals where id = ?').get(Number(s.ref)) as { name: string; amount: number } | undefined;
-		return g ? { label: `${g.name} · ${sum(g.amount)}`, href: '/future' } : null;
+		return g ? { label: `${g.name} · ${labelSum(g.amount)}`, href: '/future' } : null;
 	}
 	const e = db
-		.prepare('select e.month, e.date, e.amount, e.note, c.name as category from expenses e join categories c on c.id = e.category_id where e.id = ?')
-		.get(Number(s.ref)) as { month: string; date: string; amount: number; note: string | null; category: string } | undefined;
-	return e ? { label: `${e.note || e.category} · ${sum(e.amount)} · ${e.date.slice(8)}.${e.date.slice(5, 7)}`, href: `/categories?m=${e.month}#journal` } : null;
+		.prepare(
+			`select e.month, e.date, e.amount, e.note, c.name as category, g.name as parent, p.name as person
+			from expenses e join categories c on c.id = e.category_id left join categories g on g.id = c.parent_id left join people p on p.id = e.person_id where e.id = ?`
+		)
+		.get(Number(s.ref)) as { month: string; date: string; amount: number; note: string | null; category: string; parent: string | null; person: string | null } | undefined;
+	return e ? { label: expenseLabel(e, e.category, e.parent, e.person), href: `/categories?m=${e.month}#journal` } : null;
+}
+
+/**
+ * What is marked and still waits (6.12.2026): the open tasks by their subject — a category, a group, an expense —
+ * so that the screens show a mark beside it. An answer is a part of its thread and is not counted.
+ */
+export function openSubjects(db: Database.Database): Record<string, number> {
+	const rows = db.prepare(`select subject, count(*) as n from diary_entries where parent_id is null and kind <> 'note' and done_at is null and archived_at is null and subject is not null group by subject`).all() as { subject: string; n: number }[];
+	return Object.fromEntries(rows.map((r) => [r.subject, r.n]));
 }
 
 export interface DiaryFilter {

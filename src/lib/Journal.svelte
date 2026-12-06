@@ -6,12 +6,12 @@
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import BookOpen from '@lucide/svelte/icons/book-open';
 	import Landmark from '@lucide/svelte/icons/landmark';
-	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import Split from '@lucide/svelte/icons/split';
 	import BulkBar from './BulkBar.svelte';
-	import { openDiary } from './diary.svelte.js';
+	import MarkFlag from './MarkFlag.svelte';
+	import { expenseMark } from './diary.js';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import { foldable } from './fold.js';
 	import Money from './Money.svelte';
@@ -127,11 +127,11 @@
 			{#if e.source === 'bank'}<span class="cash" title={t('close.step.bank')}><Landmark size={15} aria-label={t('close.step.bank')} /></span>{/if}
 			<span class="sum"><Money value={e.amount} /></span>
 		</button>
-		<!-- owner 5.12.2026: «расходы тоже имеют три точки с возможностью добавить в дневник с написанием комментария» -->
+		<!-- owner 6.12.2026: «помечать расходы, которые обязательно должны быть обработаны — одним нажатием» -->
+		<MarkFlag {...expenseMark(e, categories, people)} size={17} />
 		<button class="dots" aria-label="{t('future.more')}: {name(e.categoryId)}" title={t('future.more')} aria-expanded={menu === e.id} onclick={() => (menu = menu === e.id ? null : e.id)}><Ellipsis size={18} /></button>
 		{#if menu === e.id}
 			<div class="emenu">
-				<button onclick={() => ((menu = null), openDiary({ kind: 'check', subject: `expense:${e.id}`, label: `${e.note || name(e.categoryId)} · ${(e.amount / 100).toLocaleString(i18n.locale)} · ${e.date.slice(8)}.${e.date.slice(5, 7)}`, personId: e.personId }))}><NotebookPen size={16} /> {t('diary.toDiary')}</button>
 				{#if !locked}<button onclick={() => ((menu = null), onEdit(e))}><Pencil size={16} /> {t('goal.edit')}</button>{/if}
 				{#if e.source === 'statement' && e.note}<a href="/rules?q={encodeURIComponent(e.note.split(' · ')[0])}"><BookOpen size={16} /> {t('rules.open')}</a>{/if}
 			</div>

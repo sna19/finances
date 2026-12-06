@@ -17,11 +17,16 @@
 		placeholder?: string;
 		label: string;
 		onChange: (html: string) => unknown;
+		/** the words are written at once: the field takes the focus when it opens */
+		autofocus?: boolean;
 	}
-	let { value, placeholder = '', label, onChange }: Props = $props();
+	let { value, placeholder = '', label, onChange, autofocus = false }: Props = $props();
 	let el: HTMLDivElement;
 	let focused = $state(false);
 
+	$effect(() => {
+		if (autofocus && el) el.focus();
+	});
 	// what is kept comes in while the field is not being written in
 	$effect(() => {
 		const html = cleanRich(value) ?? '';
