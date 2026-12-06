@@ -148,6 +148,8 @@
 	const srcLabel = (s: (typeof sources)[number]) => (s.card ? `••${s.card}${s.name && !s.name.includes(s.card) ? ` ${s.name}` : ''}` : t(`sim.src.${s.key}` as 'sim.src.bank'));
 	/** only some sources taken: the income is not compared with them, the transfers lead */
 	const filtered = $derived(sources.some((s) => !on(s.key)));
+	/** nothing taken: nothing is charged, nothing is transferred — the parts between the two wait for a source */
+	const none = $derived(sources.length > 0 && sources.every((s) => !on(s.key)));
 	const takenNames = $derived(sources.filter((s) => on(s.key)).map(srcLabel).join(', '));
 
 	const sums = $derived(categorySums(items, { mode, on, people: shownIds }));
@@ -194,7 +196,7 @@
 	}
 	/** who pays the sources taken, and how much each transfers with the parts «за кого» settled — in the scenario */
 	const pay = $derived(payments(items, on, (data?.people ?? []).map((p) => p.id), factorOf(sc)));
-	const two = $derived((data?.people.length ?? 0) > 1);
+	const two = $derived((data?.people.length ?? 0) > 1 && !none);
 	const payTransfer = $derived(pay.people.reduce((n, p) => n + Math.max(0, p.transfer), 0));
 	/** one scale for every bar of the screen: the groups and the payers are read against each other */
 	const scale = $derived(Math.max(1, res.before, filtered ? 0 : income, two ? pay.paid : 0, two ? payTransfer : 0));
@@ -327,6 +329,7 @@
 				</button>
 			{/each}
 			{#if filtered}<button class="chip all" onclick={() => setOff([])}><RotateCcw size={13} /> {t('sim.src.all')}</button>{/if}
+			{#if !none && sources.length > 2}<button class="chip all" onclick={() => setOff(sources.map((x) => x.key))}>{t('sim.src.clear')}</button>{/if}
 		</div>
 	{/if}
 
@@ -335,14 +338,16 @@
 			<button role="radio" aria-checked={mode === 'paid'} class:on={mode === 'paid'} onclick={() => setMode('paid')}>{t('part.paid')}</button>
 			<button role="radio" aria-checked={mode === 'whom'} class:on={mode === 'whom'} onclick={() => setMode('whom')}>{t('part.whom')}</button>
 		</div>
-		<p class="cap">{t('sim.scenario')}{#if filtered} · <bdi>{takenNames}</bdi>{/if}</p>
+		<p class="cap">{t('sim.scenario')}{#if filtered && !none} · <bdi>{takenNames}</bdi>{/if}</p>
 		<p class="big"><Money value={res.after} cents="none" /></p>
 		{#if less}<p class="was">{t('sim.was')} <Money value={res.before} cents="none" /> · <b class="up num">−<Money value={less} cents="none" /> ({pctOf(less, res.before)}%)</b></p>{/if}
-		{#if filtered && two}
+		{#if none}
+			<p class="muted">{t('sim.src.none')}</p>
+		{:else if filtered && two}
 			<!-- some cards only: the income is not theirs to compare with — what each transfers is -->
 			<dl class="kpi">
 				{#each pay.people.filter((p) => shownIds.has(p.personId)) as p (p.personId)}
-					<div><dt><span class="dot" style:--c={tint(p.personId)}></span>{person(p.personId)?.name} · {t('sim.pay.transfer')}</dt><dd><Money value={p.transfer} cents="none" /></dd></div>
+					<div><dt><span class="dot" style:--c={tint(p.personId)}></span>{person(p.personId)?.name} · {t('sim.pay.transfer')}</dt><dd><Money value={Math.max(0, p.transfer)} cents="none" />{#if p.transfer < 0}<small class="back">{t('sim.pay.gets')} <Money value={-p.transfer} cents="none" /></small>{/if}</dd></div>
 				{/each}
 				{#if ui.view === 'all'}<div><dt>{t('sim.pay.toCommon')}</dt><dd><Money value={pay.transfer} cents="none" /></dd></div>{/if}
 			</dl>
@@ -356,7 +361,7 @@
 	</section>
 
 	{#if !rows.length}
-		<p class="note">{t('sum.empty')}</p>
+		{#if !none}<p class="note">{t('sum.empty')}</p>{/if}
 	{:else}
 		<section class="card" use:foldable={'sim:picture'} aria-label={t('sim.picture')}>
 			<h2>{t('sim.picture')} <HelpIcon topic="sim.picture" /></h2>
@@ -767,6 +772,12 @@
 	}
 	.sub {
 		margin: -6px 0 10px;
+	}
+	.back {
+		display: block;
+		font-size: 12px;
+		font-weight: 400;
+		color: var(--muted);
 	}
 	/* the payers' bars: a person's colour is light in the dark theme — the figure on it is dark */
 	@media (prefers-color-scheme: dark) {

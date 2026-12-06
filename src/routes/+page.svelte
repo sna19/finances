@@ -73,6 +73,11 @@
 			})
 	);
 	const billsOff = $derived(bills.filter((b) => !b.many && b.line !== b.amount));
+	/** the cards together (the owner 6.12.2026: «в конце добавить строчку ИТОГО»): every line of these cards in the balance, every statement */
+	const billsTotal = $derived({
+		line: bills.reduce((n, b) => n + cardLines(b.accountId).reduce((k, l) => k + (l.amount ?? 0), 0), 0),
+		amount: bills.reduce((n, b) => n + b.amount, 0)
+	});
 	let billsBusy = $state(false);
 	async function takeBills(accountId?: number) {
 		billsBusy = true;
@@ -450,6 +455,16 @@
 							</tr>
 						{/each}
 					</tbody>
+					{#if bills.length > 1}
+						<tfoot>
+							<tr class:off={billsTotal.line !== billsTotal.amount}>
+								<td>{t('frame.total')}</td>
+								<td class="n"><Money value={billsTotal.line} /></td>
+								<td class="n"><Money value={billsTotal.amount} /></td>
+								<td class="n">{#if billsTotal.line !== billsTotal.amount}<Money value={billsTotal.amount - billsTotal.line} sign />{:else}<Check size={15} class="okc" />{/if}</td>
+							</tr>
+						</tfoot>
+					{/if}
 				</table>
 				<p class="muted small">{t('bills.hint')} <a href="/statements?m={month}">{t('stm.title')}</a></p>
 			</section>
@@ -1166,6 +1181,10 @@
 	.btable td.n :global(.money) {
 		direction: ltr;
 		unicode-bidi: isolate;
+	}
+	.btable tfoot td {
+		border-top: 2px solid var(--line);
+		font-weight: 700;
 	}
 	.btable tr.off td:last-child {
 		color: var(--down);
