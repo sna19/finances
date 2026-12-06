@@ -9,6 +9,7 @@
 	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
+	import Split from '@lucide/svelte/icons/split';
 	import BulkBar from './BulkBar.svelte';
 	import { openDiary } from './diary.svelte.js';
 	import HelpIcon from './help/HelpIcon.svelte';
@@ -121,6 +122,7 @@
 			<span class="dot" style:--c={p?.tint} title={p?.name}></span>
 			<span class="what"><span class="cat">{name(e.categoryId)}{#if mode !== 'day'}<small class="day">{` · ${e.date.slice(8)}.${e.date.slice(5, 7)}`}</small>{/if}</span>{#if e.note || (e.card && mode !== 'card')}<span class="memo">{[e.card && mode !== 'card' ? `••${e.card}` : '', e.note ?? ''].filter(Boolean).join(' · ')}</span>{/if}</span>
 			{#if e.cash}<span class="cash" title={t('exp.cash')}><Banknote size={15} /></span>{/if}
+			{#if e.parts?.length}<span class="cash" title="{t('part.title')}: {e.parts.map((x) => `${x.forPersonId !== null ? (people.find((q) => q.id === x.forPersonId)?.name ?? '') : x.other} ${(x.amount / 100).toLocaleString(i18n.locale)}`).join(', ')}"><Split size={15} aria-label={t('part.title')} /></span>{/if}
 			{#if e.source === 'statement'}<span class="cash" title={t('stm.title')}><FileSpreadsheet size={15} aria-label={t('stm.title')} /></span>{/if}
 			{#if e.source === 'bank'}<span class="cash" title={t('close.step.bank')}><Landmark size={15} aria-label={t('close.step.bank')} /></span>{/if}
 			<span class="sum"><Money value={e.amount} /></span>

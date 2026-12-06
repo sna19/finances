@@ -27,7 +27,7 @@
 	import Money from '#lib/Money.svelte';
 	import Comment from '#lib/Comment.svelte';
 	import { catKey, cellKey, comments, loadComments, saveComment } from '#lib/comments.svelte.js';
-	import { familyByGroup, purposeOf, purposeSums, settle, sharedPaid, type Purpose, type Split } from '#lib/shared.js';
+	import { assignParts, familyByGroup, purposeOf, purposeSums, settle, sharedPaid, withoutParts, type Purpose, type Split } from '#lib/shared.js';
 	import AmountInput from '#lib/AmountInput.svelte';
 	import MonthCard from '#lib/MonthCard.svelte';
 	import ExpenseSheet from '#lib/ExpenseSheet.svelte';
@@ -446,9 +446,11 @@
 	/** «кто за что платит» counts the plan until the owner asks for the fact: the month is planned first */
 	let whomVal = $state<'plan' | 'fact'>('plan');
 	let famOpen = $state(false);
-	const whom = $derived(shownPeople.map((p) => ({ p, s: purposeSums(p.id, data?.categories ?? [], data?.cells ?? [], whomVal) })));
+	/** the cells by whom the money was for: the parts of a payment made for someone else moved to them (6.12.2026) */
+	const parted = $derived(assignParts(data?.cells ?? [], data?.expenses ?? []));
+	const whom = $derived(shownPeople.map((p) => ({ p, s: purposeSums(p.id, data?.categories ?? [], parted.cells, whomVal) })));
 	const whomAll = $derived(whom.reduce((n, w) => ({ family: n.family + w.s.family, own: n.own + w.s.own, other: n.other + w.s.other, total: n.total + w.s.total }), { family: 0, own: 0, other: 0, total: 0 }));
-	const famGroups = $derived(familyByGroup(shownPeople.map((p) => p.id), data?.categories ?? [], data?.cells ?? [], whomVal));
+	const famGroups = $derived(familyByGroup(shownPeople.map((p) => p.id), data?.categories ?? [], parted.cells, whomVal));
 	const anyPurpose = $derived((data?.categories ?? []).some((c) => !c.archived && (c.shared || c.forPersonId)));
 	const pct = (part: number, of: number) => (of ? Math.round((part / of) * 100) : 0);
 	async function markPicked(on: boolean) {
@@ -457,12 +459,14 @@
 	/** a plan already stands in two equal parts (an odd agora apart) */
 	const halved = (plans: number[]) => plans.length === 2 && Math.abs(plans[0] - plans[1]) <= 1;
 	const hasPlanParts = (catId: number) => (data?.tagCells ?? []).some((c) => c.categoryId === catId && c.plan);
-	const anyShared = $derived((data?.categories ?? []).some((c) => c.shared && !c.archived));
+	/** something to settle between the two: the family's categories, or a part one paid for the other */
+	const anyShared = $derived((data?.categories ?? []).some((c) => c.shared && !c.archived) || parted.lent.size > 0);
 	const settlement = $derived.by(() => {
 		if (!data || data.people.length !== 2) return null;
-		const side = (id: number) => ({ personId: id, paid: sharedPaid(id, data!.categories, data!.cells), income: moneyOf(id).income - moneyOf(id).received, passed: moneyOf(id).settled });
+		const own = withoutParts(data.cells, data.expenses);
+		const side = (id: number) => ({ personId: id, paid: sharedPaid(id, data!.categories, own), income: moneyOf(id).income - moneyOf(id).received, passed: moneyOf(id).settled, lent: parted.lent.get(id) ?? 0 });
 		const [a, b] = data.people;
-		return { ...settle(side(a.id), side(b.id), data.split), paid: [side(a.id).paid, side(b.id).paid] };
+		return { ...settle(side(a.id), side(b.id), data.split), paid: [side(a.id).paid, side(b.id).paid], lent: [side(a.id).lent, side(b.id).lent] };
 	});
 	let customPct = $state('');
 	let recorded = $state(false);
@@ -1190,6 +1194,9 @@
 						<div class="sep"><dt><span class="dot" style:--c={tint(p)}></span> {p.name}: {t('shared.paid')}</dt><dd class="num">{fmt(st.paid[i], i18n.locale)} <small>· {t('shared.share')} {fmt(st.shares[i], i18n.locale)}</small></dd></div>
 					{/each}
 				</dl>
+				{#each [a, b] as p, i (p.id)}
+					{#if st.lent[i]}<p class="note lent"><span class="dot" style:--c={tint(p)}></span> {p.name} {t('shared.lent')} {[a, b][1 - i].name}: <b><Money value={st.lent[i]} /></b></p>{/if}
+				{/each}
 				<div class="splitrow">
 					<div class="seg small" role="radiogroup" aria-label={t('shared.share')}>
 						<button role="radio" aria-checked={data.split.mode === 'half'} class:on={data.split.mode === 'half'} onclick={() => setSplit({ mode: 'half' })}>{t('split.half')}</button>
@@ -1225,7 +1232,7 @@
 		</div>
 	{/if}
 	{#if frameView === 'summary' && !tplMode}
-		<FrameSummary month={data.month} categories={data.categories} cells={data.cells} people={sheetPeople.filter((p) => ui.view === 'all' || p.id === ui.view)} onRecords={showRecords} hasRecords={(id) => records(id).length > 0} />
+		<FrameSummary month={data.month} categories={data.categories} cells={data.cells} expenses={data.expenses} people={sheetPeople.filter((p) => ui.view === 'all' || p.id === ui.view)} onRecords={showRecords} hasRecords={(id) => records(id).length > 0} />
 	{:else if ui.view === 'all' && frames.length > 1}
 		{@render both()}
 	{:else}

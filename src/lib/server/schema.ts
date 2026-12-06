@@ -225,6 +225,28 @@ export const expenses = sqliteTable(
 );
 
 /**
+ * A part of a payment made for someone else (6.12.2026, the owner: a tax paid whole by one of the two, with the
+ * other's money and a third person's in it — «переключать раз с разделением, а другой раз без»): the record stays whole — that is
+ * what the bank charged — and its parts say whom they were for: the other person of the two (`forPersonId`; it is a
+ * debt between them, settled with the month) or someone outside the budget (`other`, a name; `returned` — paid back).
+ */
+export const expenseParts = sqliteTable(
+	'expense_parts',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		expenseId: integer()
+			.notNull()
+			.references(() => expenses.id, { onDelete: 'cascade' }),
+		forPersonId: integer().references(() => people.id),
+		other: text(),
+		/** agorot */
+		amount: integer().notNull(),
+		returned: integer({ mode: 'boolean' }).notNull().default(false)
+	},
+	(t) => [index('expense_parts_expense').on(t.expenseId)]
+);
+
+/**
  * A statement's format as it is remembered (6.12.2026, the month's end): known by the headings of its table — its
  * signature — not by the card. `format` is lib/import/statement.ts's Format as JSON: the row of the headings and what
  * each column holds. Made when a file is first read (the headings recognised) or by the columns' wizard.

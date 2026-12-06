@@ -32,6 +32,19 @@ export interface Expense {
 	/** a statement's record: its card's last four digits, and the name of the account they belong to */
 	card?: string;
 	cardName?: string | null;
+	/** the parts of it paid for someone else; the rest is the payer's as its category says */
+	parts?: ExpensePart[];
+}
+
+/**
+ * A part of a payment made for someone else (6.12.2026): for the other person of the two — a debt between them,
+ * settled with the month — or for someone outside the budget, by name, until it is paid back
+ */
+export interface ExpensePart {
+	forPersonId: number | null;
+	other: string | null;
+	amount: number;
+	returned: boolean;
 }
 
 /** What the month counts of a cell's plan: nothing of one switched off */

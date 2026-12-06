@@ -3,6 +3,10 @@
 	import { untrack } from 'svelte';
 	import Banknote from '@lucide/svelte/icons/banknote';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Split from '@lucide/svelte/icons/split';
+	import Plus from '@lucide/svelte/icons/plus';
+	import X from '@lucide/svelte/icons/x';
+	import Money from './Money.svelte';
 	import CategoryPick from './CategoryPick.svelte';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import type { Category } from './frame.js';
@@ -53,12 +57,36 @@
 
 	const value = $derived(evalAmount(amount));
 
+	/**
+	 * The parts paid for someone else (6.12.2026, the owner: a tax paid whole by one, with the other's and a third
+	 * person's money in it): folded until asked for — most records are nobody else's
+	 */
+	interface PartDraft {
+		who: number | 'other';
+		name: string;
+		expr: string;
+		returned: boolean;
+	}
+	let parts = $state<PartDraft[]>((from.entry.parts ?? []).map((p) => ({ who: p.forPersonId ?? 'other', name: p.other ?? '', expr: String(p.amount / 100), returned: p.returned })));
+	let partsOpen = $state(!!from.entry.parts?.length);
+	const others = $derived(people.filter((p) => p.id !== personId));
+	const newPart = (): PartDraft => ({ who: others[0]?.id ?? 'other', name: '', expr: '', returned: false });
+	const partSum = $derived(parts.reduce((n, p) => n + (evalAmount(p.expr) ?? 0), 0));
+	function openParts() {
+		partsOpen = true;
+		if (!parts.length) parts.push(newPart());
+	}
+
 	async function save(more: boolean) {
 		if (busy) return;
 		if (value === null || value === 0) return (problem = t('exp.need.amount')), amountEl.focus();
 		if (categoryId === null) return (problem = t('exp.need.category'));
+		const given = parts.filter((p) => p.expr.trim());
+		if (given.some((p) => !evalAmount(p.expr) || (p.who === 'other' && !p.name.trim()) || p.who === personId)) return (problem = t('part.check'));
+		if (partSum > value) return (problem = t('part.many'));
 		busy = true;
-		problem = await onSave({ ...(editing ? { id: from.entry.id } : {}), amountExpr: amount, categoryId, personId, date, note, cash });
+		const body = given.map((p) => ({ forPersonId: p.who === 'other' ? null : p.who, other: p.who === 'other' ? p.name.trim() : null, amount: evalAmount(p.expr), returned: p.who === 'other' && p.returned }));
+		problem = await onSave({ ...(editing ? { id: from.entry.id } : {}), amountExpr: amount, categoryId, personId, date, note, cash, ...(editing || body.length ? { parts: body } : {}) });
 		busy = false;
 		if (problem) return;
 		try {
@@ -71,6 +99,8 @@
 		saved = value;
 		amount = '';
 		note = '';
+		parts = [];
+		partsOpen = false;
 		amountEl.focus();
 	}
 	const focus = (node: HTMLInputElement) => {
@@ -110,6 +140,33 @@
 	</div>
 
 	<label><span class="lbl">{t('exp.note')}</span><input maxlength="300" autocomplete="off" placeholder={t('exp.note.ph')} bind:value={note} /></label>
+
+	{#if !partsOpen}
+		<button type="button" class="partbtn" onclick={openParts}><Split size={16} /> {t('part.title')}</button>
+	{:else}
+		<fieldset class="parts">
+			<legend><Split size={15} /> {t('part.title')} <HelpIcon topic="journal.parts" size={15} /></legend>
+			<p class="hint">{t('part.hint')}</p>
+			{#each parts as p, i (i)}
+				<div class="prow">
+					<select bind:value={p.who} aria-label={t('part.for')}>
+						{#each others as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
+						<option value="other">{t('part.someone')}</option>
+					</select>
+					<input class="num pamt" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{t('exp.amount')}: {t('part.title')}" class:bad={!!p.expr && evalAmount(p.expr) === null} bind:value={p.expr} />
+					<button type="button" class="px" aria-label={t('part.remove')} title={t('part.remove')} onclick={() => (parts.splice(i, 1), !parts.length && (partsOpen = false))}><X size={16} /></button>
+					{#if p.who === 'other'}
+						<input class="pname" dir="auto" maxlength="60" autocomplete="off" placeholder={t('part.otherName')} aria-label={t('part.otherName')} bind:value={p.name} />
+						<label class="pret"><input type="checkbox" bind:checked={p.returned} /> {t('part.returned')}</label>
+					{/if}
+				</div>
+			{/each}
+			<div class="pfoot">
+				<button type="button" class="padd" onclick={() => parts.push(newPart())}><Plus size={14} /> {t('part.add')}</button>
+				{#if value}<span class:bad-t={partSum > value}>{t('part.own')}: <Money value={value - partSum} /></span>{/if}
+			</div>
+		</fieldset>
+	{/if}
 
 	{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 	{#if saved && !problem}<p class="ok" role="status">{t('exp.saved')}: <span class="num">{fmt(saved, i18n.locale)}</span></p>{/if}
@@ -281,5 +338,96 @@
 	}
 	.actions button:disabled {
 		opacity: 0.5;
+	}
+	.partbtn,
+	.padd {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		justify-self: start;
+		min-height: 36px;
+		padding: 0 12px;
+		border: 1px dashed var(--line);
+		border-radius: 999px;
+		background: none;
+		color: var(--muted);
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.parts {
+		display: grid;
+		gap: 8px;
+		margin: 0;
+		padding: 10px 12px 12px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+	}
+	.parts legend {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 0 4px;
+		font-size: 14px;
+		font-weight: 600;
+	}
+	.hint {
+		margin: 0;
+		color: var(--muted);
+		font-size: 13px;
+	}
+	.prow {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 7.5em 36px;
+		align-items: center;
+		gap: 6px;
+	}
+	.prow select {
+		box-sizing: border-box;
+		min-width: 0;
+		min-height: 42px;
+		padding: 0 8px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		color: inherit;
+		font-size: 16px;
+	}
+	.prow .pamt {
+		text-align: right;
+		font-weight: 600;
+	}
+	.prow .pname {
+		grid-column: 1 / 2;
+	}
+	.prow .pret {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		grid-column: 2 / -1;
+		font-size: 14px;
+	}
+	.px {
+		display: inline-grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		padding: 0;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.pfoot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		font-size: 14px;
+		color: var(--muted);
+	}
+	.bad-t {
+		color: var(--down);
 	}
 </style>

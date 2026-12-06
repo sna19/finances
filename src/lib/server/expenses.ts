@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { evalAmount, isMonth } from '../money.js';
-import type { Expense } from '../month.js';
+import type { Expense, ExpensePart } from '../month.js';
 import { InputError } from './budget.js';
 import { assertOpen } from './months.js';
 
@@ -27,7 +27,37 @@ export const listExpenses = (db: Database.Database, month: string): Expense[] =>
 				where e.month = ? order by e.date desc, e.id desc`
 			)
 			.all(month) as (Omit<Expense, 'cash'> & { cash: number; card: string | null; cardName: string | null })[]
-	).map(({ card, cardName, ...r }) => ({ ...row(r), ...(card ? { card, cardName } : {}) }));
+	).map(({ card, cardName, ...r }) => {
+		const parts = partsOf(db, r.id);
+		return { ...row(r), ...(card ? { card, cardName } : {}), ...(parts.length ? { parts } : {}) };
+	});
+
+/** the parts of a record paid for someone else */
+export const partsOf = (db: Database.Database, expenseId: number): ExpensePart[] =>
+	(db.prepare('select for_person_id as forPersonId, other, amount, returned from expense_parts where expense_id = ? order by id').all(expenseId) as (Omit<ExpensePart, 'returned'> & { returned: number })[]).map((p) => ({ ...p, returned: !!p.returned }));
+
+/**
+ * The parts of a record as given: each for the other person of the two or for someone outside by name, a positive
+ * sum; all together not more than the record. Checked against the record's sum as it is saved.
+ */
+function readParts(db: Database.Database, raw: unknown, payer: number, amount: number): ExpensePart[] {
+	if (!Array.isArray(raw)) throw new InputError('Части платежа — списком');
+	const parts = raw.map((x: Record<string, unknown>) => {
+		const sum = Number(x?.amount);
+		if (!Number.isInteger(sum) || sum <= 0) throw new InputError('Часть — сумма больше нуля');
+		const other = typeof x.other === 'string' ? x.other.trim().slice(0, 60) : '';
+		const pid = x.forPersonId === null || x.forPersonId === undefined ? null : Number(x.forPersonId);
+		if (pid !== null) {
+			if (pid === payer || !db.prepare('select 1 from people where id = ?').get(pid)) throw new InputError('Часть — за другого человека');
+			return { forPersonId: pid, other: null, amount: sum, returned: false };
+		}
+		if (!other) throw new InputError('За кого эта часть?');
+		return { forPersonId: null, other, amount: sum, returned: x.returned === true };
+	});
+	if (parts.length && amount <= 0) throw new InputError('Возврат не делится на части');
+	if (parts.reduce((n, p) => n + p.amount, 0) > amount) throw new InputError('Части больше, чем весь платёж');
+	return parts;
+}
 
 /** Several records moved to one category at once (the journal's choice): each as if opened and saved */
 export function moveExpenses(db: Database.Database, ids: unknown, categoryId: unknown) {
@@ -74,10 +104,21 @@ export function saveExpense(db: Database.Database, b: Record<string, unknown>): 
 	if (!isDate(date)) throw new InputError('Дата — день месяца');
 	const note = b.note === undefined ? (old?.note ?? null) : String(b.note ?? '').trim().slice(0, 300) || null;
 	const cash = b.cash === undefined ? (old?.cash ?? 0) : b.cash ? 1 : 0;
+	const parts = b.parts === undefined ? null : readParts(db, b.parts, pid, amount);
+	if (old && parts === null) {
+		const had = partsOf(db, old.id);
+		// the parts stay with the record: who they are for is checked again against its payer and sum
+		if (had.length) readParts(db, had, pid, amount);
+	}
 	let id = old?.id ?? 0;
 	db.transaction(() => {
 		if (old) db.prepare('update expenses set date = ?, category_id = ?, person_id = ?, amount_expr = ?, amount = ?, note = ?, cash = ? where id = ?').run(date, cat.id, pid, text, amount, note, cash, old.id);
 		else id = Number(db.prepare('insert into expenses (month, date, category_id, person_id, amount_expr, amount, note, cash) values (?, ?, ?, ?, ?, ?, ?, ?)').run(month, date, cat.id, pid, text, amount, note, cash).lastInsertRowid);
+		if (parts !== null) {
+			db.prepare('delete from expense_parts where expense_id = ?').run(id);
+			const put = db.prepare('insert into expense_parts (expense_id, for_person_id, other, amount, returned) values (?, ?, ?, ?, ?)');
+			for (const p of parts) put.run(id, p.forPersonId, p.other, p.amount, p.returned ? 1 : 0);
+		}
 		if (old && (old.categoryId !== cat.id || old.personId !== pid)) refact(db, old.categoryId, old.personId, month);
 		refact(db, cat.id, pid, month);
 	})();

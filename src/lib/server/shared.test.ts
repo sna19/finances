@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { familyByGroup, purposeOf, purposeSums, settle, sharedPaid, type Side } from '../shared.js';
+import { assignParts, familyByGroup, purposeOf, purposeSums, settle, sharedPaid, withoutParts, type Side } from '../shared.js';
+import { listExpenses, saveExpense } from './expenses.js';
 import { openDb } from './db.js';
 import { InputError, listPeople } from './budget.js';
 import { getFrame, getSplit, listCategories, markShared, saveCategory, setCell, setSplit } from './frame.js';
@@ -21,6 +22,45 @@ describe('the month settled between the two', () => {
 		expect(settle(side(1, 200000, 1500000, 30000), side(2, 600000, 500000, 5000), { mode: 'income' })).toMatchObject({ owes: 400000, passed: 25000, rest: 375000 });
 		// passed more than owed: the rest is negative — it goes back
 		expect(settle(side(1, 300000, 0, 200000), side(2, 500000), { mode: 'half' })).toMatchObject({ owes: 100000, passed: 200000, rest: -100000 });
+	});
+});
+
+describe('a payment made partly for someone else', () => {
+	it('kept whole as the bank charged it; its parts go to whom they were for, a debt between the two is owed whole', () => {
+		const { sqlite: db } = openDb(':memory:');
+		const [a, b] = listPeople(db);
+		const tax = saveCategory(db, { name: 'Налог' });
+		const food = saveCategory(db, { name: 'Еда' });
+		saveCategory(db, { id: food, shared: true });
+		const M = '2026-10';
+		// she pays the whole tax: 3000 of it is his, 3000 — a third person's, who has paid it back
+		const id = saveExpense(db, { month: M, date: '2026-10-15', categoryId: tax, personId: b.id, amountExpr: '10000', parts: [{ forPersonId: a.id, amount: 300000 }, { other: 'Сосед', amount: 300000, returned: true }] });
+		saveExpense(db, { month: M, date: '2026-10-16', categoryId: food, personId: a.id, amountExpr: '1000' });
+		const spent = listExpenses(db, M);
+		expect(spent.find((e) => e.id === id)!.parts).toEqual([
+			{ forPersonId: a.id, other: null, amount: 300000, returned: false },
+			{ forPersonId: null, other: 'Сосед', amount: 300000, returned: true }
+		]);
+		const { cells } = getFrame(db, M);
+		// as paid: the whole on her — the table and the bank agree
+		expect(cells.find((c) => c.categoryId === tax && c.personId === b.id)!.fact).toBe(1000000);
+		// by whom: hers 4000, his 3000, the neighbour's 3000 outside the budget
+		const p = assignParts(cells, spent);
+		expect(p.cells.filter((c) => c.categoryId === tax).map((c) => [c.personId, c.fact]).sort()).toEqual([[a.id, 300000], [b.id, 400000]].sort());
+		expect(p.outside).toEqual([{ categoryId: tax, payerId: b.id, other: 'Сосед', amount: 300000, returned: true }]);
+		expect(p.lent.get(b.id)).toBe(300000);
+		// the month settled: the family's food in halves (he paid 1000 — she owes 500), the tax part he owes whole
+		const own = withoutParts(cells, spent);
+		const st = settle({ personId: a.id, paid: sharedPaid(a.id, listCategories(db), own), income: 0, passed: 0, lent: 0 }, { personId: b.id, paid: sharedPaid(b.id, listCategories(db), own), income: 0, passed: 0, lent: 300000 }, { mode: 'half' });
+		expect(st).toMatchObject({ debtor: a.id, creditor: b.id, owes: 250000 });
+		// parts more than the payment, or for the payer — refused; the parts stay when the record is saved without them
+		expect(() => saveExpense(db, { id, parts: [{ forPersonId: a.id, amount: 2000000 }] })).toThrow(InputError);
+		expect(() => saveExpense(db, { id, parts: [{ forPersonId: b.id, amount: 100 }] })).toThrow(InputError);
+		expect(() => saveExpense(db, { id, parts: [{ other: ' ', amount: 100 }] })).toThrow(InputError);
+		saveExpense(db, { id, note: 'налог' });
+		expect(listExpenses(db, M).find((e) => e.id === id)!.parts).toHaveLength(2);
+		saveExpense(db, { id, parts: [] });
+		expect(listExpenses(db, M).find((e) => e.id === id)!.parts).toBeUndefined();
 	});
 });
 

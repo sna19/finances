@@ -1,4 +1,5 @@
 import type { Category, Cell } from './frame.js';
+import type { Expense } from './month.js';
 
 /**
  * Stage 5 — the shared household, apart from the database. Each of the two pays from their own cards; some
@@ -90,6 +91,8 @@ export interface Side {
 	income: number;
 	/** already passed to the other this month (the balance's transfers) */
 	passed: number;
+	/** paid for the other: a part of a payment that was the other's (the other owes it whole, not by shares) */
+	lent?: number;
 }
 export interface Settlement {
 	total: number;
@@ -112,10 +115,59 @@ export function settle(a: Side, b: Side, split: Split): Settlement {
 	const pct = split.mode === 'half' ? 50 : split.mode === 'custom' ? split.pct : both > 0 ? Math.round((a.income / both) * 1000) / 10 : 50;
 	const shareA = Math.round((total * pct) / 100);
 	const shares: [number, number] = [shareA, total - shareA];
-	const diff = shareA - a.paid; // positive: the first paid less than their share
+	// positive: the first paid less than their share; what one paid for the other is owed whole
+	const diff = shareA - a.paid - (a.lent ?? 0) + (b.lent ?? 0);
 	if (diff === 0) return { total, pct, shares, debtor: null, creditor: null, owes: 0, passed: 0, rest: 0 };
 	const [debtor, creditor] = diff > 0 ? [a, b] : [b, a];
 	const owes = Math.abs(diff);
 	const passed = debtor.passed - creditor.passed;
 	return { total, pct, shares, debtor: debtor.personId, creditor: creditor.personId, owes, passed, rest: owes - passed };
+}
+
+/**
+ * The month's cells by whom the money was for, not by who paid (6.12.2026, the owner: «переключать раз с
+ * разделением, а другой раз без»): a part paid by one for the other moves into the other's cell of the same
+ * category; a part for someone outside the budget leaves the month's spending and is listed apart. `lent` — what
+ * each person paid for the other. Without parts the cells are the same.
+ */
+export interface Outside {
+	categoryId: number;
+	payerId: number;
+	other: string;
+	amount: number;
+	returned: boolean;
+}
+export function assignParts(cells: Cell[], expenses: Expense[], mode: 'whom' | 'paid' = 'whom') {
+	const out = new Map(cells.map((c) => [`${c.categoryId}|${c.personId}`, { ...c }]));
+	const outside: Outside[] = [];
+	const lent = new Map<number, number>();
+	const cell = (categoryId: number, personId: number) => {
+		const k = `${categoryId}|${personId}`;
+		if (!out.has(k)) out.set(k, { categoryId, personId, planExpr: null, plan: null, factExpr: null, fact: null });
+		return out.get(k)!;
+	};
+	for (const e of expenses)
+		for (const p of e.parts ?? []) {
+			if (p.forPersonId !== null) lent.set(e.personId, (lent.get(e.personId) ?? 0) + p.amount);
+			else outside.push({ categoryId: e.categoryId, payerId: e.personId, other: p.other ?? '', amount: p.amount, returned: p.returned });
+			if (mode === 'paid') continue;
+			const from = cell(e.categoryId, e.personId);
+			from.fact = (from.fact ?? 0) - p.amount;
+			if (p.forPersonId !== null) {
+				const to = cell(e.categoryId, p.forPersonId);
+				to.fact = (to.fact ?? 0) + p.amount;
+			}
+		}
+	return { cells: [...out.values()], outside, lent };
+}
+
+/** the cells with the parts for someone else taken out: what each paid for themselves and the family */
+export function withoutParts(cells: Cell[], expenses: Expense[]): Cell[] {
+	const out = new Map(cells.map((c) => [`${c.categoryId}|${c.personId}`, { ...c }]));
+	for (const e of expenses)
+		for (const p of e.parts ?? []) {
+			const c = out.get(`${e.categoryId}|${e.personId}`);
+			if (c) c.fact = (c.fact ?? 0) - p.amount;
+		}
+	return [...out.values()];
 }

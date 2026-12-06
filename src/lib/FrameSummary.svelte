@@ -7,7 +7,8 @@
 	import Money from './Money.svelte';
 	import type { Category, Cell } from './frame.js';
 	import { monthName, t } from './i18n.svelte.js';
-	import { planOf } from './month.js';
+	import { planOf, type Expense } from './month.js';
+	import { assignParts } from './shared.js';
 
 	/**
 	 * The month told, not typed into (the owner, 6.12.2026: «разобрать… какие категории были, как всё происходило в
@@ -19,13 +20,23 @@
 		month: string;
 		categories: Category[];
 		cells: Cell[];
+		/** the month's records: their parts for someone else turn the view from «who paid» to «whom it was for» */
+		expenses?: Expense[];
 		/** the people shown: one, or both */
 		people: { id: number; name: string; tint: string }[];
 		/** a category's records in the journal */
 		onRecords?: (categoryId: number) => void;
 		hasRecords?: (categoryId: number) => boolean;
 	}
-	let { month, categories, cells, people, onRecords, hasRecords }: Props = $props();
+	let { month, categories, cells: paidCells, expenses = [], people, onRecords, hasRecords }: Props = $props();
+
+	/** «как платили» — as the bank charged, as the table shows; «за кого» — each part with whom it was for */
+	let mode = $state<'paid' | 'whom'>('paid');
+	const anyParts = $derived(expenses.some((e) => e.parts?.length));
+	const parted = $derived(assignParts(paidCells, expenses));
+	const cells = $derived(mode === 'whom' && anyParts ? parted.cells : paidCells);
+	const outside = $derived(mode === 'whom' && anyParts ? parted.outside.filter((o) => ids.includes(o.payerId)) : []);
+	const catName = (id: number) => categories.find((c) => c.id === id)?.name ?? '';
 
 	const ids = $derived(people.map((p) => p.id));
 	interface Line {
@@ -95,6 +106,13 @@
 		{#if groups.length}<button class="fold" onclick={() => (open = allOpen ? [] : groups.map((g) => g.id))}>{#if allOpen}<ChevronsDownUp size={16} /> {t('fold.close')}{:else}<ChevronsUpDown size={16} /> {t('fold.open')}{/if}</button>{/if}
 	</header>
 
+	{#if anyParts}
+		<div class="mode" role="radiogroup" aria-label={t('part.shown')}>
+			<button role="radio" aria-checked={mode === 'paid'} class:on={mode === 'paid'} onclick={() => (mode = 'paid')}>{t('part.paid')}</button>
+			<button role="radio" aria-checked={mode === 'whom'} class:on={mode === 'whom'} onclick={() => (mode = 'whom')}>{t('part.whom')}</button>
+		</div>
+	{/if}
+
 	<dl class="kpis">
 		<div><dt>{t('sum.spent')}</dt><dd><Money value={total} /></dd></div>
 		<div><dt>{t('frame.plan')}</dt><dd><Money value={plan} /></dd></div>
@@ -139,6 +157,19 @@
 							{#if g.quiet}<li class="quiet">{t('sum.quiet')}: {g.quiet}</li>{/if}
 						</ul>
 					{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+
+	{#if outside.length}
+		<h3 class="outh">{t('part.outside')}</h3>
+		<ul class="outl">
+			{#each outside as o, i (i)}
+				<li class="row c">
+					<span class="name"><bdi class="bidi">{o.other}</bdi><small class="muted">{` · ${catName(o.categoryId)}`}</small></span>
+					<span class="n amt"><Money value={o.amount} /></span>
+					<span class="n pct">{#if o.returned}<span class="ret">{t('part.returned')}</span>{:else}<span class="wait">{t('part.waiting')}</span>{/if}</span>
 				</li>
 			{/each}
 		</ul>
@@ -237,7 +268,7 @@
 	.cols,
 	.row {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 8.6em 2.6em;
+		grid-template-columns: minmax(0, 1fr) 8.6em 3.4em;
 		align-items: center;
 		column-gap: 10px;
 	}
@@ -398,6 +429,51 @@
 		background: none;
 		color: var(--muted);
 		cursor: pointer;
+	}
+	.mode {
+		display: inline-flex;
+		gap: 2px;
+		margin-top: 12px;
+		padding: 2px;
+		border-radius: 10px;
+		background: var(--surface-2);
+	}
+	.mode button {
+		min-height: 34px;
+		padding: 0 14px;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.mode button.on {
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 700;
+		box-shadow: 0 0 0 1px var(--line);
+	}
+	.outh {
+		margin: 18px 0 4px;
+		color: var(--muted);
+		font-size: 13px;
+	}
+	.outl {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.outl .row.c {
+		padding-inline-start: 4px;
+	}
+	.ret {
+		color: var(--up);
+		font-size: 12px;
+	}
+	.wait {
+		color: var(--down);
+		font-size: 12px;
 	}
 	.quiet,
 	.muted {
