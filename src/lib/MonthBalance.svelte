@@ -15,7 +15,10 @@
 		key: string;
 		name: string;
 		tint?: string;
+		/** income, without what the other person passed */
 		income: number;
+		/** money passed between the two: received less passed (0 for the family — it stays inside) */
+		moved: number;
 		plan: number;
 		paid: number;
 		whom: number;
@@ -51,8 +54,19 @@
 		}
 	}
 	const spent = (c: BalanceCol) => (mode === 'whom' ? c.whom : c.paid);
+	/**
+	 * «Как платили» is the money: what one passed to the other (his part of a tax, into the common account the tax was
+	 * paid from) has left the one and come to the other. «За кого» counts it by the parts of the records instead:
+	 * the transfers between the two stay out, or the part would count twice.
+	 */
+	const anyMoved = $derived(cols.some((c) => c.moved !== 0));
+	const showMoved = $derived(mode === 'paid' && anyMoved);
+	const rest = (c: BalanceCol) => c.income - spent(c) + (mode === 'paid' ? c.moved : 0);
 	const sign = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
-	const pct = (c: BalanceCol) => (c.income > 0 ? Math.round((spent(c) / c.income) * 100) : null);
+	const pct = (c: BalanceCol) => {
+		const base = c.income + (mode === 'paid' ? c.moved : 0);
+		return base > 0 ? Math.round(((base - rest(c)) / base) * 100) : null;
+	};
 	const unsorted = $derived(charged - fact);
 </script>
 
@@ -74,8 +88,13 @@
 		<span class="rh">{t('sum.spent')}</span>
 		{#each cols as c (c.key)}<span class="n" class:all={c.key === 'all'}><Money value={spent(c)} /></span>{/each}
 
+		{#if showMoved}
+			<span class="rh">{t('bal.moved')}</span>
+			{#each cols as c (c.key)}<span class="n" class:all={c.key === 'all'}>{#if c.key === 'all'}<span class="dash">—</span>{:else}<Money value={c.moved} sign />{/if}</span>{/each}
+		{/if}
+
 		<span class="rh main">{t('bal.rest')}</span>
-		{#each cols as c (c.key)}<span class="n main {sign(c.income - spent(c))}" class:all={c.key === 'all'}><Money value={c.income - spent(c)} sign /></span>{/each}
+		{#each cols as c (c.key)}<span class="n main {sign(rest(c))}" class:all={c.key === 'all'}><Money value={rest(c)} sign /></span>{/each}
 
 		<span class="rh"></span>
 		{#each cols as c (c.key)}
@@ -93,8 +112,9 @@
 		{#each cols as c (c.key)}<span class="n quiet {sign(c.income - c.plan)}" class:all={c.key === 'all'}><Money value={c.income - c.plan} sign /></span>{/each}
 	</div>
 	{#if cols.some((c) => c.key !== 'all' && !c.income)}<p class="note">{t('frame.noIncome')}</p>{/if}
+	{#if mode === 'whom' && anyMoved}<p class="note">{anyParts ? t('bal.movedOut') : t('bal.movedNoParts')}</p>{/if}
 	{#if mode === 'whom' && outside}<p class="note">{t('bal.outside')}: <Money value={outside} /></p>{/if}
-	{#if mode === 'whom' && !anyParts}<p class="note">{t('bal.noParts')}</p>{/if}
+	{#if mode === 'whom' && !anyParts && !anyMoved}<p class="note">{t('bal.noParts')}</p>{/if}
 	{#if charged}
 		<p class="note">
 			{t('frame.charged')}: <Money value={charged} />{#if unsorted} — <Money value={Math.abs(unsorted)} /> {unsorted > 0 ? t('frame.unsorted') : t('frame.oversorted')}{/if}
@@ -241,6 +261,9 @@
 	.meter small {
 		color: var(--muted);
 		font-size: 11px;
+	}
+	.dash {
+		color: var(--muted);
 	}
 	.note {
 		margin: 8px 0 0;

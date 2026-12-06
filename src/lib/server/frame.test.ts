@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dueIn, frameBalance, nextDueMonth, personFrame, STARTER } from '../frame.js';
 import { openDb } from './db.js';
 import { listComments, setComment } from './comments.js';
-import { addLine, InputError, listPeople } from './budget.js';
+import { addLine, deleteLine, InputError, listPeople } from './budget.js';
 import { copyPlan, getFrame, listCategories, mergeCategories, orderCategories, removeCategories, saveCategory, seedCategories, setCell, setTagCell, splitPlan } from './frame.js';
 import { getReport } from './report.js';
 import { movePlan } from './planMove.js';
@@ -121,7 +121,7 @@ describe('categories', () => {
 
 describe('the frame of a month', () => {
 	it('plan and fact as typed sums; what is left, the running fact, group and person totals', () => {
-		const { db, a } = setup();
+		const { db, a, b } = setup();
 		const car = saveCategory(db, { isGroup: true, name: 'Машина' });
 		const fuel = saveCategory(db, { parentId: car, name: 'Топливо' });
 		const park = saveCategory(db, { parentId: car, name: 'Парковка' });
@@ -140,7 +140,13 @@ describe('the frame of a month', () => {
 		// the month's incomes come by name: the balance's own lines
 		expect(getFrame(db, M).incomes.map((l) => [l.label, l.amount])).toEqual([['Зарплата', 100000]]);
 		const money = getFrame(db, M).money.find((m) => m.personId === a.id)!;
-		expect(money).toEqual({ personId: a.id, income: 100000, received: 0, charged: 110000, settled: 0, future: 0 });
+		expect(money).toEqual({ personId: a.id, income: 100000, received: 0, passed: 0, charged: 110000, settled: 0, future: 0 });
+		// his part of a tax put into the account of the other, which paid it: passed by him, received by the other
+		const tax = addLine(db, { month: M, personId: a.id, section: 'other', label: 'Налог, моя часть', expr: '300', transferTo: b.id });
+		const both = getFrame(db, M).money;
+		expect(both.find((m) => m.personId === a.id)).toMatchObject({ passed: 30000, received: 0, charged: 110000 });
+		expect(both.find((m) => m.personId === b.id)).toMatchObject({ passed: 0, received: 30000, income: 30000 });
+		deleteLine(db, tax.id);
 		expect(frameBalance(f, money.income, money.charged)).toEqual({ income: 100000, plan: 80000, free: 20000, fact: 102921, left: -22921, charged: 110000, unsorted: 7079 });
 		// emptied: the row goes
 		setCell(db, { personId: a.id, month: M, categoryId: gifts, factExpr: '' });

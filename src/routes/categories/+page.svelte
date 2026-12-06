@@ -67,7 +67,7 @@
 		people: Person[];
 		categories: Category[];
 		cells: Cell[];
-		money: { personId: number; income: number; received: number; charged: number; settled: number; future: number }[];
+		money: { personId: number; income: number; received: number; passed: number; charged: number; settled: number; future: number }[];
 		source: string | null;
 		sourceNext: string | null;
 		planMonths: string[];
@@ -162,7 +162,7 @@
 		return out;
 	});
 	const shown = $derived(ui.view === 'all' ? tframes : tframes.filter((f) => f.personId === ui.view));
-	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, received: 0, charged: 0, settled: 0, future: 0 };
+	const moneyOf = (id: number) => data?.money.find((m) => m.personId === id) ?? { income: 0, received: 0, passed: 0, charged: 0, settled: 0, future: 0 };
 	const balanceOf = (f: PersonFrame) => frameBalance(f, moneyOf(f.personId).income, moneyOf(f.personId).charged);
 	const person = (id: number) => data?.people.find((p) => p.id === id);
 	// paid once in several months: outside its months the row is switched off — dimmed, with the month it comes next
@@ -501,15 +501,16 @@
 	const cellFact = (cs: Cell[], pid: number) => cs.filter((c) => c.personId === pid).reduce((n, c) => n + (c.fact ?? 0), 0);
 	const balanceCols = $derived.by((): BalanceCol[] => {
 		const raw = data?.cells ?? [];
+		// income without what the other passed; the money passed between the two stands apart (a part of a tax put
+		// into the common account, a settlement): it moves money from one to the other, the family's total keeps it out
 		const cols = shownPeople.map((p) => {
+			const m = moneyOf(p.id);
 			const paid = full(p.id).fact;
-			return { key: String(p.id), name: p.name, tint: tint(p), income: moneyOf(p.id).income, plan: full(p.id).plan, paid, whom: paid + cellFact(parted.cells, p.id) - cellFact(raw, p.id) };
+			return { key: String(p.id), name: p.name, tint: tint(p), income: m.income - m.received, moved: m.received - m.passed, plan: full(p.id).plan, paid, whom: paid + cellFact(parted.cells, p.id) - cellFact(raw, p.id) };
 		});
 		if (cols.length < 2) return cols;
-		const sum = (k: 'plan' | 'paid' | 'whom') => cols.reduce((n, c) => n + c[k], 0);
-		// what one passed to the other is not the family's income
-		const income = shownPeople.reduce((n, p) => n + moneyOf(p.id).income - moneyOf(p.id).received, 0);
-		return [...cols, { key: 'all', name: t('view.all'), income, plan: sum('plan'), paid: sum('paid'), whom: sum('whom') }];
+		const sum = (k: 'income' | 'plan' | 'paid' | 'whom') => cols.reduce((n, c) => n + c[k], 0);
+		return [...cols, { key: 'all', name: t('view.all'), income: sum('income'), moved: 0, plan: sum('plan'), paid: sum('paid'), whom: sum('whom') }];
 	});
 	const shownIds = $derived(new Set(shownPeople.map((p) => p.id)));
 	const outsideShown = $derived(parted.outside.filter((o) => shownIds.has(o.payerId)).reduce((n, o) => n + o.amount, 0));
