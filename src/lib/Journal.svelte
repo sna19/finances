@@ -44,7 +44,7 @@
 	}
 	let { expenses, categories, people, only, locked, onOnly, onEdit, onAdd, recent = [], onMove }: Props = $props();
 	let all = $state(false);
-	type By = 'day' | 'cat' | 'card' | 'who';
+	type By = 'day' | 'cat' | 'card' | 'who' | 'whom';
 	const BY_KEY = 'finances-journal-by';
 	let by = $state<By>((typeof localStorage !== 'undefined' && (localStorage.getItem(BY_KEY) as By)) || 'day');
 	const setBy = (v: By) => {
@@ -75,8 +75,32 @@
 	/** where a record came from, as its card group says: the card, the bank's standing orders, cash, typed */
 	const cardKey = (e: Expense) => (e.card ? `card:${e.card}` : e.source === 'bank' ? 'bank' : e.cash ? 'cash' : 'hand');
 	const cardName = (e: Expense) => (e.card ? (e.cardName?.includes(e.card) ? e.cardName : `${e.cardName ? `${e.cardName} ` : ''}••${e.card}`) : e.source === 'bank' ? t('close.step.bank') : e.cash ? t('exp.cash') : t('journal.byHand'));
+	/**
+	 * Every part «за кого» of the month in one place (the owner 6.12.2026: «каким образом я могу централизованно увидеть
+	 * все изменённые „за кого“»): the records with parts, by direction — who paid for whom, the parts put in or paid
+	 * back apart; a group's sum is its parts', not the records' whole.
+	 */
+	const anyParts = $derived(expenses.some((e) => e.parts?.length));
+	const personName = (id: number | null) => people.find((x) => x.id === id)?.name ?? '';
+	const partsLine = (e: Expense) =>
+		(e.parts ?? []).map((x) => `${t('part.for')} ${x.forPersonId !== null ? personName(x.forPersonId) : x.other}: ${(x.amount / 100).toLocaleString(i18n.locale)}${x.returned ? ` · ${x.forPersonId !== null ? t('part.paidIn') : t('part.returned')}` : ''}`).join(' · ');
+	const whomGroups = $derived.by(() => {
+		const m = new Map<string, { key: string; name: string; sub: string; tint?: string; rows: Expense[]; sum: number; done: boolean }>();
+		for (const e of list)
+			for (const x of e.parts ?? []) {
+				const to = x.forPersonId !== null ? personName(x.forPersonId) : (x.other ?? '');
+				const key = `${e.personId}>${x.forPersonId ?? `o:${x.other}`}${x.returned ? '+' : ''}`;
+				const g = m.get(key) ?? { key, name: `${personName(e.personId)} ${i18n.lang === 'he' ? '←' : '→'} ${to}`, sub: x.returned ? (x.forPersonId !== null ? t('part.paidIn') : t('part.returned')) : '', tint: people.find((q) => q.id === e.personId)?.tint, rows: [], sum: 0, done: x.returned };
+				if (!g.rows.includes(e)) g.rows.push(e);
+				g.sum += x.amount;
+				m.set(key, g);
+			}
+		// what is still owed first, the biggest first
+		return [...m.values()].sort((a, b) => Number(a.done) - Number(b.done) || b.sum - a.sum);
+	});
 	const groups = $derived.by(() => {
 		if (mode === 'day') return [];
+		if (mode === 'whom') return whomGroups;
 		const m = new Map<string, { key: string; name: string; sub: string; tint?: string; rows: Expense[]; sum: number }>();
 		for (const e of list) {
 			const key = mode === 'cat' ? `c${e.categoryId}` : mode === 'card' ? cardKey(e) : `p${e.personId}`;
@@ -95,7 +119,7 @@
 	};
 	const manyPeople = $derived(new Set(expenses.map((e) => e.personId)).size > 1);
 	/** «who paid» means nothing while one person's records are shown */
-	const mode = $derived<By>(by === 'who' && !manyPeople ? 'day' : by);
+	const mode = $derived<By>((by === 'who' && !manyPeople) || (by === 'whom' && !anyParts) ? 'day' : by);
 	/** the expense whose «⋯» is open */
 	let menu = $state<number | null>(null);
 
@@ -120,7 +144,7 @@
 		{#if choosing}<input class="chk" type="checkbox" checked={picked.includes(e.id)} aria-label="{name(e.categoryId)}: {e.amount / 100}" onchange={() => toggle(e.id)} />{/if}
 		<button class="row" disabled={locked} onclick={() => (choosing ? toggle(e.id) : onEdit(e))} aria-label="{name(e.categoryId)}: {e.amount / 100}">
 			<span class="dot" style:--c={p?.tint} title={p?.name}></span>
-			<span class="what"><span class="cat">{name(e.categoryId)}{#if mode !== 'day'}<small class="day">{` · ${e.date.slice(8)}.${e.date.slice(5, 7)}`}</small>{/if}</span>{#if e.note || (e.card && mode !== 'card')}<span class="memo">{[e.card && mode !== 'card' ? `••${e.card}` : '', e.note ?? ''].filter(Boolean).join(' · ')}</span>{/if}</span>
+			<span class="what"><span class="cat">{name(e.categoryId)}{#if mode !== 'day'}<small class="day">{` · ${e.date.slice(8)}.${e.date.slice(5, 7)}`}</small>{/if}</span>{#if e.note || (e.card && mode !== 'card')}<span class="memo">{[e.card && mode !== 'card' ? `••${e.card}` : '', e.note ?? ''].filter(Boolean).join(' · ')}</span>{/if}{#if mode === 'whom' && e.parts?.length}<span class="memo parts">{partsLine(e)}</span>{/if}</span>
 			{#if e.cash}<span class="cash" title={t('exp.cash')}><Banknote size={15} /></span>{/if}
 			{#if e.parts?.length}<span class="cash" title="{t('part.title')}: {e.parts.map((x) => `${x.forPersonId !== null ? (people.find((q) => q.id === x.forPersonId)?.name ?? '') : x.other} ${(x.amount / 100).toLocaleString(i18n.locale)}`).join(', ')}"><Split size={15} aria-label={t('part.title')} /></span>{/if}
 			{#if e.source === 'statement'}<span class="cash" title={t('stm.title')}><FileSpreadsheet size={15} aria-label={t('stm.title')} /></span>{/if}
@@ -157,6 +181,7 @@
 				<button role="radio" aria-checked={mode === 'cat'} class:on={mode === 'cat'} onclick={() => setBy('cat')}>{t('journal.by.cat')}</button>
 				<button role="radio" aria-checked={mode === 'card'} class:on={mode === 'card'} onclick={() => setBy('card')}>{t('journal.by.card')}</button>
 				{#if manyPeople}<button role="radio" aria-checked={mode === 'who'} class:on={mode === 'who'} onclick={() => setBy('who')}>{t('journal.by.who')}</button>{/if}
+				{#if anyParts}<button role="radio" aria-checked={mode === 'whom'} class:on={mode === 'whom'} onclick={() => setBy('whom')}>{t('part.whom')}</button>{/if}
 			</div>
 			{#if onMove && !locked}
 				<button class="pickbtn" class:on={choosing} aria-pressed={choosing} aria-label={t('cat.pick')} title={t('cat.pick')} onclick={() => ((choosing = !choosing), (picked = []))}><ListChecks size={18} /></button>
@@ -175,7 +200,7 @@
 		{/each}
 	{:else}
 		{#each groups as g (g.key)}
-			<details class="grp">
+			<details class="grp" open={mode === 'whom'}>
 				<summary>
 					{#if choosing}<input type="checkbox" checked={groupPicked(g.rows)} aria-label="{t('rules.pickAll')}: {g.name}" onclick={(ev) => ev.stopPropagation()} onchange={() => pickGroup(g.rows)} />{/if}
 					{#if g.tint}<span class="dot" style:--c={g.tint}></span>{/if}
@@ -216,6 +241,9 @@
 		gap: 8px;
 		margin: 0;
 		font-size: 18px;
+	}
+	.memo.parts {
+		color: var(--text);
 	}
 	h3 {
 		margin: 12px 0 2px;
