@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from './db.js';
 import { listPeople, setPeriod } from './budget.js';
-import { saveCategory, setCell } from './frame.js';
+import { monthCells, saveCategory, setCell } from './frame.js';
 import { saveEntry, setDone } from './diary.js';
 import { answer } from './closing.js';
 import { addOwn, answerProposal, changes, proposals } from './proposals.js';
@@ -142,5 +142,21 @@ describe('proposals for the next month', () => {
 		setDone(db, ch.taken[1].entryId, true);
 		ch = changes(db, N);
 		expect(ch.taken.map((x) => x.fate)).toEqual(['changed', 'done']);
+	});
+
+	it("a deal in parts is a part of the plan, apart from the typed sum; it leaves the plan by itself when it ends", () => {
+		const { db, a, c } = setup();
+		const ins = db.prepare(`insert into expected_payments (month, category_id, person_id, card, key, merchant, amount, part_n, part_of, status) values (?, ?, ?, '1111', 'sofa', 'SOFA', 10000, ?, 4, ?)`);
+		ins.run(M, c.home, a.id, 4, 'paid');
+		ins.run(M, c.food, a.id, 2, 'closed');
+		ins.run(N, c.gym, a.id, 3, 'open');
+		put(db, c.home, a.id, M, '400');
+		const cells = monthCells(db, M);
+		expect(cells.find((x) => x.categoryId === c.home)).toMatchObject({ planExpr: '400', plan: 50000, expected: 10000 });
+		expect(cells.find((x) => x.categoryId === c.food)).toBeUndefined();
+		expect(monthCells(db, N).find((x) => x.categoryId === c.gym)).toMatchObject({ planExpr: null, plan: 10000, expected: 10000 });
+		// its last payment came as expected: no proposal to take it out of the plan — the plan does it itself
+		paid(db, M, 'sofa', 10000, { cat: c.home, pid: a.id, part: [4, 4] });
+		expect(find(db, 'ends')).toEqual([]);
 	});
 });

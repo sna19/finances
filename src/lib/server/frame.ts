@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { personBalance } from '../balance.js';
-import { dueIn, EVERY, STARTER, type Category, type Cell, type TagCell } from '../frame.js';
+import { dueIn, EVERY, STARTER, type Category, type Cell, type Installment, type TagCell } from '../frame.js';
 import { cleanTag } from '../tags.js';
 import { evalAmount, isMonth } from '../money.js';
 import { getPeriod, InputError, listPeople, monthLines } from './budget.js';
@@ -23,8 +23,32 @@ type Raw = Omit<Category, 'isGroup' | 'archived' | 'shared'> & { isGroup: number
 const cat = ({ archivedAt, ...r }: Raw): Category => ({ ...r, isGroup: !!r.isGroup, shared: !!r.shared, archived: archivedAt !== null });
 
 export const listCategories = (db: Database.Database) => (db.prepare(`${CAT} order by sort_order, id`).all() as Raw[]).map(cat);
-export const monthCells = (db: Database.Database, month: string) =>
-	(db.prepare(`select category_id as categoryId, person_id as personId, plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off, plan0 from category_months where month = ?`).all(month) as (Omit<Cell, 'paid' | 'off'> & { paid: number; off: number })[]).map(({ plan0, ...c }): Cell => ({ ...c, paid: !!c.paid, off: !!c.off, ...(plan0 != null ? { plan0 } : {}) }));
+/** the deals' payments expected from a month on (or in it alone): those that will not come left out */
+export const installments = (db: Database.Database, month: string, onward = false): Installment[] =>
+	db
+		.prepare(
+			`select id, month, category_id as categoryId, person_id as personId, merchant, amount, part_n as n, part_of as of, status from expected_payments
+			where month ${onward ? '>=' : '='} ? and status in ('open', 'paid') order by month, merchant`
+		)
+		.all(month) as Installment[];
+
+/**
+ * A month's cells: the typed plan and fact of each person's category, and — in the plan — what the deals in parts
+ * expect in it, apart from the typed part (`expected`); a category with only an expected payment gets a cell of it.
+ */
+export function monthCells(db: Database.Database, month: string): Cell[] {
+	const cells = (db.prepare(`select category_id as categoryId, person_id as personId, plan_expr as planExpr, plan, fact_expr as factExpr, fact, paid, off, plan0 from category_months where month = ?`).all(month) as (Omit<Cell, 'paid' | 'off'> & { paid: number; off: number })[]).map(
+		({ plan0, ...c }): Cell => ({ ...c, paid: !!c.paid, off: !!c.off, ...(plan0 != null ? { plan0 } : {}) })
+	);
+	for (const x of isTemplate(month) ? [] : installments(db, month)) {
+		let c = cells.find((y) => y.categoryId === x.categoryId && y.personId === x.personId);
+		if (!c) cells.push((c = { categoryId: x.categoryId, personId: x.personId, planExpr: null, plan: null, factExpr: null, fact: null, paid: false, off: false }));
+		c.expected = (c.expected ?? 0) + x.amount;
+		c.plan = (c.plan ?? 0) + x.amount;
+		if (c.plan0 != null) c.plan0 += x.amount;
+	}
+	return cells;
+}
 
 /**
  * The month's frame as the screen needs it: categories, the month's numbers, and from the month's balance — each
@@ -48,7 +72,7 @@ export function getFrame(db: Database.Database, month: string) {
 	const sourceNext = (db.prepare('select min(month) as m from category_months where month > ? and plan is not null').get(month) as { m: string | null }).m;
 	// 3.12.2026, the planner folded into the categories: the tags on them, and the future expenses due this month
 	const due = goals.filter((g) => !g.done && nextDue(g, month) === month).map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId, categoryId: g.categoryId ?? null }));
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? and cast(substr(month, 1, 4) as integer) >= 1000 order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income'), state: monthState(db, month), prevNote: isTemplate(month) ? null : prevNote(db, month), expenses: listExpenses(db, month), templates: listTemplates(db) };
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? and cast(substr(month, 1, 4) as integer) >= 1000 order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income'), state: monthState(db, month), prevNote: isTemplate(month) ? null : prevNote(db, month), installments: isTemplate(month) ? [] : installments(db, month), expenses: listExpenses(db, month), templates: listTemplates(db) };
 }
 
 /** How the family's shared expenses are split between the two; in halves until they say otherwise */

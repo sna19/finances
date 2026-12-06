@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import { contribute, nextDue, type Goal } from '../goals.js';
-import { evalAmount, isMonth } from '../money.js';
-import { InputError, listPeople } from './budget.js';
+import { budgetMonth, evalAmount, isMonth } from '../money.js';
+import type { Installment } from '../frame.js';
+import { getPeriod, InputError, listPeople } from './budget.js';
 import { parseTags } from '../tags.js';
 import { dropTags, listTags, setTags, tagsOf } from './tags.js';
 
@@ -20,7 +21,14 @@ export const getGoals = (db: Database.Database) => ({
 	people: listPeople(db),
 	goals: listGoals(db),
 	categories: (db.prepare('select id, parent_id as parentId, is_group as isGroup, name, shared, every, anchor, sort_order as sortOrder, archived_at is not null as archived from categories where archived_at is null order by sort_order, id').all() as Record<string, unknown>[]).map((c) => ({ ...c, isGroup: !!c.isGroup, shared: !!c.shared, archived: false })),
-	tags: listTags(db)
+	tags: listTags(db),
+	/** the deals in parts: their payments still waited for, from this month on (6.12.2026) — the future already bound */
+	installments: db
+		.prepare(
+			`select id, month, category_id as categoryId, person_id as personId, merchant, amount, part_n as n, part_of as of, status from expected_payments
+			where month >= ? and status = 'open' order by month, merchant`
+		)
+		.all(budgetMonth(new Date(), getPeriod(db))) as Installment[]
 });
 
 function money(v: unknown, what: string, allowZero: boolean): { expr: string | null; value: number } {

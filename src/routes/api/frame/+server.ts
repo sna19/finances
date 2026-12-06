@@ -4,7 +4,7 @@ import { InputError } from '#lib/server/budget.js';
 import { deleteExpense, saveExpense } from '#lib/server/expenses.js';
 import { approvePlan, closeMonth, guardMonth, reopenMonth, setMonthNote, unapprovePlan } from '#lib/server/months.js';
 import { deleteTemplate, renameTemplate, saveTemplate } from '#lib/server/templates.js';
-import { copyPlan, getFrame, markShared, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, splitPlan, setCell, setSplit, setTagCell } from '#lib/server/frame.js';
+import { copyPlan, getFrame, monthCells, markShared, saveCategory, mergeCategories, orderCategories, removeCategories, seedCategories, splitPlan, setCell, setSplit, setTagCell } from '#lib/server/frame.js';
 
 /** GET ?m=YYYY-MM — the month's frame: categories, plans and facts, incomes */
 export function GET({ url }) {
@@ -28,7 +28,8 @@ export async function POST({ request }) {
 	const db = getSqlite();
 	try {
 		guardMonth(db, b);
-		if (b.action === 'cell') return json({ cell: setCell(db, b), categoryId: b.categoryId });
+		// the cell as the month counts it: with what the deals in parts expect in it
+		if (b.action === 'cell') return setCell(db, b), json({ cell: monthCells(db, b.month).find((c) => c.categoryId === b.categoryId && c.personId === b.personId) ?? null, categoryId: b.categoryId });
 		if (b.action === 'tagcell') return setTagCell(db, b), json(getFrame(db, b.month));
 		if (b.action === 'copyPlan') copyPlan(db, b.month, Number.isInteger(b.personId) ? b.personId : undefined, b.from, b.replace === true);
 		else if (b.action === 'category') saveCategory(db, b);

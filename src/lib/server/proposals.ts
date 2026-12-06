@@ -91,7 +91,9 @@ export function proposals(db: Database.Database, month: unknown, c?: Closing): P
 	const ends = db
 		.prepare(
 			`select coalesce(r.card, '') || '|' || r.key || '|' || r.part_of as id, r.merchant, r.amount, e.category_id as categoryId, e.person_id as personId
-			from import_rows r join expenses e on e.id = r.expense_id where e.month = ? and r.part_of > 1 and r.part_n = r.part_of`
+			from import_rows r join expenses e on e.id = r.expense_id where e.month = ? and r.part_of > 1 and r.part_n = r.part_of
+			-- a deal the statements were already waiting for leaves the plan by itself: its payments were the plan's part
+			and not exists (select 1 from expected_payments x where x.key = r.key and coalesce(x.card, '') = coalesce(r.card, '') and x.part_of = r.part_of and x.month = e.month)`
 		)
 		.all(month) as { id: string; merchant: string; amount: number; categoryId: number; personId: number }[];
 	for (const r of ends) add({ kind: 'ends', key: r.id, categoryId: r.categoryId, personId: r.personId, label: r.merchant, amount: r.amount });
@@ -152,9 +154,12 @@ function take(db: Database.Database, month: string, p: Proposal): ProposalResult
 	assertOpen(db, next);
 	if (!db.prepare('select 1 from category_months where month = ? and plan is not null').get(next)) copyPlan(db, next);
 	const before = cellExpr(db, next, p.categoryId, p.personId);
+	// the typed part: the deals' payments are not typed, they stay as they are
 	const plan = (db.prepare('select plan from category_months where category_id = ? and person_id = ? and month = ?').get(p.categoryId, p.personId, next) as { plan: number | null } | undefined)?.plan ?? 0;
 	let after: string;
-	if ('set' in change) after = String(change.set / 100);
+	// the plan set is the whole of it: what the deals in parts expect next month is a part already there
+	const waits = (db.prepare(`select coalesce(sum(amount), 0) as n from expected_payments where month = ? and category_id = ? and person_id = ? and status in ('open', 'paid')`).get(next, p.categoryId, p.personId) as { n: number }).n;
+	if ('set' in change) after = String(Math.max(0, change.set - waits) / 100);
 	else if (plan + change.add <= 0) after = '0';
 	else if (before) after = `${before}${change.add < 0 ? '-' : '+'}${Math.abs(change.add) / 100}`;
 	else after = String(change.add / 100);

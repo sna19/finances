@@ -61,6 +61,24 @@ export interface Cell {
 	off?: boolean;
 	/** what the month counted of this cell when its plan was approved; absent — not approved, or made after that */
 	plan0?: number | null;
+	/**
+	 * what the deals in parts expect of this cell in the month (6.12.2026, the spec: «план категории = ожидаемые
+	 * платежи + набранная вручную часть»): already in `plan` and `plan0`; `planExpr` is the typed part alone
+	 */
+	expected?: number;
+}
+/** A payment of a deal in parts expected in a month — made by a card's statement; a part of its category's plan */
+export interface Installment {
+	id: number;
+	month: string;
+	categoryId: number;
+	personId: number;
+	merchant: string;
+	amount: number;
+	n: number;
+	of: number;
+	/** open — waited for; paid — came */
+	status: 'open' | 'paid';
 }
 /** A part of a category's month under a tag: a person's plan and fact of it */
 export interface TagCell {

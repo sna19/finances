@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import { byGroup, foldStore, pathOf } from '#lib/groups.js';
 	import { tagSums, type Tag } from '#lib/tags.js';
-	import type { Category, Cell } from '#lib/frame.js';
+	import type { Category, Cell, Installment } from '#lib/frame.js';
 	import { loadColor, loadLevel, templateLoad, type Template } from '#lib/template.js';
 	import Money from '#lib/Money.svelte';
 	import Comment from '#lib/Comment.svelte';
@@ -34,7 +35,7 @@
 		name: string;
 		color: string;
 	}
-	let data = $state<{ people: Person[]; goals: Goal[]; categories: Category[]; tags: Tag[] } | null>(null);
+	let data = $state<{ people: Person[]; goals: Goal[]; categories: Category[]; tags: Tag[]; installments?: Installment[] } | null>(null);
 	// 2.12.2026: the list folds — by the month an expense is due, or by the group of its category; one tag at a time
 	let mode = $state<'all' | 'month' | 'group' | 'tiles'>('all');
 	/** the tile chosen in the year of tiles: its expenses stand under the tiles */
@@ -200,6 +201,10 @@
 	 */
 	const wishes = $derived((data?.goals ?? []).filter((g) => !dated(g) && shownPeople.some((p) => p.id === g.personId) && (only === null || (g.tags ?? []).includes(only))).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id));
 	const wishSum = $derived(wishes.reduce((n, g) => n + g.amount, 0));
+	/** the deals in parts: their payments still to come in a month, for the people shown */
+	const instOf = (m: string) => (data?.installments ?? []).filter((x) => x.month === m && shownPeople.some((p) => p.id === x.personId));
+	const instSum = (xs: Installment[]) => xs.reduce((n, x) => n + x.amount, 0);
+	const instYear = $derived(year.tiles.filter((x) => x.month !== 'later').reduce((n, x) => n + instSum(instOf(x.month)), 0));
 	const yearSum = $derived(year.tiles.filter((x) => x.month !== 'later').reduce((n, x) => n + x.total, 0));
 	let openMonths = $state<string[]>([]);
 	const toggleMonth = (m: string) => (openMonths = openMonths.includes(m) ? openMonths.filter((x) => x !== m) : [...openMonths, m]);
@@ -366,18 +371,26 @@
 			<ul class="mrows">
 				{#each year.tiles as m (m.month)}
 					{@const open = openMonths.includes(m.month)}
-					<li data-month={m.month === 'later' ? undefined : m.month} class:over={drag?.over === m.month} class:blank={!m.items.length}>
-						<button class="mrow" aria-expanded={open} disabled={!m.items.length} onclick={() => toggleMonth(m.month)}>
+					{@const inst = m.month === 'later' ? [] : instOf(m.month)}
+					<li data-month={m.month === 'later' ? undefined : m.month} class:over={drag?.over === m.month} class:blank={!m.items.length && !inst.length}>
+						<button class="mrow" aria-expanded={open} disabled={!m.items.length && !inst.length} onclick={() => toggleMonth(m.month)}>
 							<span class="chev" class:open><ChevronDown size={16} /></span>
-							<span class="mname">{m.month === 'later' ? t('future.later') : monthName(m.month)}</span>
-							{#if m.items.length}<small>{m.items.length}</small>{/if}
+							<span class="mname">{m.month === 'later' ? t('future.later') : monthName(m.month)}{#if inst.length}<span class="inst"><CalendarClock size={12} />{t('inst.month')} <span class="num">{fmt(Math.round(instSum(inst) / 100) * 100, i18n.locale)}</span></span>{/if}</span>
+							{#if m.items.length}<small>{m.items.length}</small>{:else}<small></small>{/if}
 							<b class="num">{#if m.items.length}{fmt(m.total, i18n.locale)}{:else}—{/if}</b>
 						</button>
-						{#if open && m.items.length}<ul class="in">{#each m.items as x (x.goal.id)}{@render item(x)}{/each}</ul>{/if}
+						{#if open && (m.items.length || inst.length)}
+							<ul class="in">
+								{#each m.items as x (x.goal.id)}{@render item(x)}{/each}
+								<!-- what the deals in parts take that month: bound already, nothing to save for -->
+								{#each inst as x (x.id)}<li class="instl"><CalendarClock size={14} /><span>{x.merchant} <small>{x.n}/{x.of} · {pathOf(x.categoryId, cats)}</small></span><b class="num">{fmt(x.amount, i18n.locale)}</b></li>{/each}
+							</ul>
+						{/if}
 					</li>
 				{/each}
 			</ul>
 			<p class="mtotal"><span>{t('future.year')}</span> <b class="num">{fmt(yearSum, i18n.locale)}</b> <small>· <span class="num">{fmt(Math.round(yearSum / 12 / 100) * 100, i18n.locale)}</span> {t('future.average')}</small></p>
+			{#if instYear}<p class="mtotal inst-total"><CalendarClock size={14} /><span>{t('inst.ahead')}</span> <b class="num">{fmt(instYear, i18n.locale)}</b></p>{/if}
 
 			<header class="wh">
 				<h3>{t('future.someday')}{#if wishes.length} <small>{wishes.length}</small>{/if}</h3>
@@ -1139,6 +1152,40 @@
 	}
 	.mtotal b {
 		direction: ltr;
+	}
+	.mtotal.inst-total {
+		align-items: center;
+		padding-top: 6px;
+		border-top: none;
+		color: var(--muted);
+	}
+	.mname .inst {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		margin-inline-start: 8px;
+		padding: 0 6px;
+		border-radius: 999px;
+		background: var(--surface-2);
+		font-size: 11px;
+		color: var(--muted);
+		vertical-align: middle;
+	}
+	.instl {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 0;
+		border-top: 1px solid var(--line);
+		color: var(--muted);
+	}
+	.instl span {
+		flex: 1;
+		min-width: 0;
+		color: var(--text);
+	}
+	.instl small {
+		color: var(--muted);
 	}
 	.picture .wh {
 		margin-top: 20px;

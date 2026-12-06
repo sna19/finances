@@ -8,6 +8,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Clock from '@lucide/svelte/icons/clock';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
@@ -40,7 +41,7 @@
 	import { foldable } from '#lib/fold.js';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
-	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type PersonFrame, type TagCell } from '#lib/frame.js';
+	import { dueIn, EVERY, frameBalance, nextDueMonth, personFrame, type Category, type Cell, type FrameBalance, type Installment, type PersonFrame, type TagCell } from '#lib/frame.js';
 	import { fmt, periodOf } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
@@ -73,6 +74,7 @@
 		incomes: { id: number; personId: number; label: string; expr: string | null; amount: number | null }[];
 		state: MonthState;
 		prevNote: { month: string; note: string } | null;
+		installments: Installment[];
 		expenses: Expense[];
 		templates: Template[];
 	}
@@ -943,6 +945,12 @@
 		{@const ts = termOf(c)}
 		<button class="ev term" class:red={ts !== 'far'} title="{c.termWhat ?? t('term.title')}: {dayMonth(c.termDate)}" onclick={() => (more = c)}><Clock size={11} />{c.termDate.slice(8)}.{c.termDate.slice(5, 7)}</button>
 	{/if}
+	{#each [(data?.installments ?? []).filter((x) => x.categoryId === c.id && (personId === undefined || x.personId === personId))] as inst}
+		{#if inst.length}
+			<!-- a deal in parts expects a payment here: a part of the plan of its own, apart from the typed sum -->
+			<a class="ev inst" href="/statements" title={inst.map((x) => `${t('inst.of')}: ${x.merchant} ${x.n}/${x.of} · ${fmt(x.amount, i18n.locale)}`).join('\n')} aria-label="{t('inst.of')}: {inst.map((x) => `${x.merchant} ${x.n}/${x.of}`).join(', ')}"><CalendarClock size={11} />{inst.length === 1 ? `${inst[0].n}/${inst[0].of}` : `×${inst.length}`} <span class="num">{fmt(Math.round(inst.reduce((n, x) => n + x.amount, 0) / 100) * 100, i18n.locale)}</span></a>
+		{/if}
+	{/each}
 	{#if records(c.id, personId).length}<button class="tg rec" title={t('exp.count')} aria-label="{t('exp.count')}: {c.name}" onclick={() => showRecords(c.id)}><ReceiptText size={12} />{records(c.id, personId).length}</button>{/if}
 	{#if cellsOf(c.id, personId).length}
 		{@const done = isPaid(c.id, personId)}
@@ -1506,6 +1514,12 @@
 	.offb {
 		border: none;
 		cursor: pointer;
+	}
+	.ev.inst {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		text-decoration: none;
 	}
 	.ev {
 		flex: none;
