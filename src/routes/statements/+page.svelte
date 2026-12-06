@@ -17,6 +17,8 @@
 	import MonthNav from '#lib/MonthNav.svelte';
 	import Sheet from '#lib/Sheet.svelte';
 	import CategoryPick from '#lib/CategoryPick.svelte';
+	import BulkBar from '#lib/BulkBar.svelte';
+	import SkipForward from '@lucide/svelte/icons/skip-forward';
 	import DecideSheet from '#lib/statements/DecideSheet.svelte';
 	import Wizard from '#lib/statements/Wizard.svelte';
 	import { day, foreign, groupBy } from '#lib/statements/view.js';
@@ -56,6 +58,20 @@
 	const rows = $derived(data?.rows ?? []);
 	const of = (k: Row['where']) => rows.filter((r) => r.where === k);
 	const decide = $derived(groupBy(of('decide'), (r) => `${r.key}|${r.ask ? r.id : ''}`));
+	/** the merchants picked to be answered at once (by the group's key); a merchant answered meanwhile drops out */
+	let chosen = $state<string[]>([]);
+	let summaryH = $state(0);
+	const pickedGroups = $derived(decide.filter((g) => chosen.includes(g.key)));
+	const allPicked = $derived(decide.length > 0 && pickedGroups.length === decide.length);
+	const togglePick = (k: string) => (chosen = chosen.includes(k) ? chosen.filter((x) => x !== k) : [...chosen, k]);
+	async function decidePicked(b: { categoryId: number } | { skip: true }) {
+		const items = pickedGroups.map((g) => ({ key: g.rows[0].key, ids: g.rows.map((r) => r.id), ask: g.rows[0].ask }));
+		const n = items.length;
+		if (!(await act({ action: 'decideMany', items, ...b }))) {
+			chosen = [];
+			toast = 'skip' in b ? `${t('stm.skip')}: ${n}` : `${catName(b.categoryId)}: ${n}`;
+		}
+	}
 	const conflicts = $derived(of('conflict'));
 	const others = $derived(of('other'));
 	const unknownCards = $derived((data?.cards ?? []).filter((c) => c.accountId === null));
@@ -275,7 +291,7 @@
 	{/if}
 
 	{#if rows.length}
-		<div class="summary">
+		<div class="summary" bind:clientHeight={summaryH}>
 			<div class="counts">
 				{#if data.counts.card}<span class="wait">{t('stm.waitCards')}: {data.counts.card}</span>{:else if waiting}<span class="wait">{t('stm.waiting')}: {waiting}</span>{:else}<span class="ok"><Check size={14} /> {t('stm.allClear')}</span>{/if}
 				{#if data.counts.written}<span>{t('stm.part.written')}: {data.counts.written}</span>{/if}
@@ -290,11 +306,20 @@
 	{/if}
 
 	{#if decide.length}
-		<section class="card part decide" use:foldable={'stm:decide'} aria-label={t('stm.part.decide')}>
+		<section class="card part decide" style:--bulk-top="{summaryH + 8}px" use:foldable={'stm:decide'} aria-label={t('stm.part.decide')}>
 			<h2>{t('stm.part.decide')} <small>{decide.length}</small> <HelpIcon topic="statements.decide" /></h2>
+			{#if !data.closed && decide.length > 1}
+				{#if pickedGroups.length}
+					<BulkBar n={pickedGroups.length} categories={data.categories} quick={data.recent} label={t('stm.bulk.to')} disabled={busy} onPick={(id) => decidePicked({ categoryId: id })} onClear={() => (chosen = [])}>
+						<button class="icon" aria-label={t('stm.skip')} title={t('stm.skip')} disabled={busy} onclick={() => decidePicked({ skip: true })}><SkipForward size={18} /></button>
+					</BulkBar>
+				{/if}
+				<label class="all"><input type="checkbox" checked={allPicked} onchange={() => (chosen = allPicked ? [] : decide.map((g) => g.key))} /> {t('rules.pickAll')} · {decide.length}</label>
+			{/if}
 			<ul>
 				{#each decide as g (g.key)}
-					<li class="line">
+					<li class="line choose">
+						{#if !data.closed && decide.length > 1}<input type="checkbox" checked={chosen.includes(g.key)} onchange={() => togglePick(g.key)} aria-label={g.rows[0].merchant} />{/if}
 						<button class="open" disabled={data.closed} onclick={() => (deciding = { rows: g.rows, single: false })}>
 							<span class="d num">{g.rows.length > 1 ? `×${g.rows.length}` : day(g.rows[0].date, i18n.locale)}</span>
 							<span class="m">
@@ -743,6 +768,29 @@
 	}
 	.decide {
 		border-inline-start: 4px solid var(--accent);
+	}
+	.all {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 40px;
+		font-size: 14px;
+		color: var(--muted);
+	}
+	.choose {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.choose .open {
+		flex: 1;
+		width: auto;
+		min-width: 0;
+	}
+	.choose input {
+		flex: none;
+		width: 20px;
+		height: 20px;
 	}
 	.conflict {
 		border-inline-start: 4px solid var(--down);

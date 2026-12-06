@@ -5,7 +5,7 @@ import { InputError, listPeople, saveAccount, setPeriod } from './budget.js';
 import { saveCategory } from './frame.js';
 import { listExpenses, saveExpense } from './expenses.js';
 import { closeMonth } from './months.js';
-import { addFile, decide, preview, setCard, setRow, undo, write, type Fetch } from './statements.js';
+import { addFile, decide, decideMany, preview, setCard, setRow, undo, write, type Fetch } from './statements.js';
 
 /** the Bank of Israel, as the tests have it: a dollar is 3.70 on every working day of November and December */
 const boi: Fetch = async () => {
@@ -80,6 +80,31 @@ describe('the month\'s statements', () => {
 		expect(row(q, 'סופר דוגמה')).toMatchObject({ where: 'month', categoryId: c.food });
 		expect(row(q, 'מכולת השכונה 12').where).toBe('decide');
 		expect(row(q, 'PAYPAL *STREAMFLIX')).toMatchObject({ where: 'decide', hint: c.subs });
+	});
+
+	it('several merchants at once: one category, a rule for each; an «ask always» one — for these lines only; or all skipped', async () => {
+		const { db, b, c } = setup();
+		setCard(db, { card: '2222', name: 'Карта Б', personId: b.id });
+		await addFile(db, '2026-11', 'b.xlsx', statementB('2222', '10/12/2026'), boi);
+		decide(db, '2026-11', { key: 'paypal · streamflix', categoryId: c.subs, always: false, ask: true });
+		let p = preview(db, '2026-11');
+		const ids = (m: string) => p.rows.filter((r) => r.merchant === m).map((r) => r.id);
+		decideMany(db, '2026-11', {
+			categoryId: c.food,
+			items: [
+				{ key: 'סופר דוגמה', ids: ids('סופר דוגמה') },
+				{ key: 'מכולת השכונה', ids: ids('מכולת השכונה 12') },
+				{ key: 'paypal · streamflix', ids: ids('PAYPAL *STREAMFLIX'), ask: true }
+			]
+		});
+		p = preview(db, '2026-11');
+		expect(row(p, 'סופר דוגמה')).toMatchObject({ where: 'month', categoryId: c.food, how: 'exact' });
+		expect(row(p, 'מכולת השכונה 12')).toMatchObject({ where: 'month', categoryId: c.food, how: 'exact' });
+		expect(row(p, 'PAYPAL *STREAMFLIX')).toMatchObject({ where: 'month', categoryId: c.food, how: 'own', ask: true });
+		decideMany(db, '2026-11', { skip: true, items: [{ key: 'cloudy', ids: ids('CLOUDY') }] });
+		expect(where(preview(db, '2026-11'), 'CLOUDY')).toEqual(['skipped']);
+		expect(() => decideMany(db, '2026-11', { items: [{ key: 'audible', ids: [] }] })).toThrow(InputError);
+		expect(() => decideMany(db, '2026-11', { categoryId: c.food, items: [] })).toThrow(InputError);
 	});
 
 	it('written: records of the month with the facts; a deal in parts puts its next payments into their months; undone as a whole', async () => {

@@ -445,6 +445,26 @@ export function decide(db: Database.Database, month: unknown, b: Record<string, 
 	})();
 }
 
+/**
+ * Several merchants answered at once (the owner: «выбор по одному очень муторный»): one category for all of them —
+ * each gets its rule, as «Всегда» would; a merchant asked about every time takes it for these lines only. Or all
+ * their lines skipped.
+ */
+export function decideMany(db: Database.Database, month: unknown, b: Record<string, unknown>) {
+	const items = (Array.isArray(b.items) ? b.items : []) as { key?: unknown; ids?: unknown; ask?: unknown }[];
+	if (!items.length) throw new InputError('Ничего не выбрано');
+	const skip = b.skip === true;
+	if (!skip && (b.categoryId === null || b.categoryId === undefined)) throw new InputError('Выберите категорию');
+	db.transaction(() => {
+		for (const it of items) {
+			const ids = Array.isArray(it.ids) ? it.ids.map(Number) : [];
+			if (skip) for (const id of ids) setRow(db, month, { id, decision: 'skip' });
+			else if (it.ask === true) for (const id of ids) setRow(db, month, { id, categoryId: b.categoryId });
+			else decide(db, month, { key: it.key, categoryId: b.categoryId, always: true, ask: false });
+		}
+	})();
+}
+
 /** One line: its category (an exception — the rule stays), take or skip, the month it goes to, its next payments, a rate */
 export function setRow(db: Database.Database, month: unknown, b: Record<string, unknown>) {
 	const id = importId(db, month);

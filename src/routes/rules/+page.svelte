@@ -8,6 +8,7 @@
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import Sheet from '#lib/Sheet.svelte';
 	import CategoryPick from '#lib/CategoryPick.svelte';
+	import BulkBar from '#lib/BulkBar.svelte';
 	import { api, ui } from '#lib/ui.svelte.js';
 	import { count, i18n, t } from '#lib/i18n.svelte.js';
 	import { day } from '#lib/statements/view.js';
@@ -108,11 +109,9 @@
 		</div>
 
 		{#if picked.length}
-			<div class="bulk">
-				<b>{t('rules.picked')}: {picked.length}</b>
-				<div class="move"><CategoryPick categories={data.categories} value={null} label={t('rules.moveTo')} onPick={(id) => act({ action: 'category', ids: picked, categoryId: id })} /></div>
+			<BulkBar n={picked.length} categories={data.categories} label={t('rules.moveTo')} disabled={busy} onPick={(id) => act({ action: 'category', ids: picked, categoryId: id })} onClear={() => (picked = [])}>
 				<button class="icon" aria-label={t('rules.delete')} title={t('rules.delete')} disabled={busy} onclick={removePicked}><Trash2 size={18} /></button>
-			</div>
+			</BulkBar>
 		{/if}
 
 		<section class="card">
@@ -227,25 +226,6 @@
 	}
 	.field input {
 		background: var(--bg);
-	}
-	.bulk {
-		position: sticky;
-		top: 0;
-		z-index: 5;
-		max-width: 620px;
-		box-sizing: border-box;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		margin-bottom: 12px;
-		padding: 8px 10px;
-		border-radius: var(--r);
-		background: var(--surface);
-		box-shadow: 0 0 0 1px var(--accent);
-	}
-	.move {
-		flex: 1 1 200px;
 	}
 	.card {
 		max-width: 620px;

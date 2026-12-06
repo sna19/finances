@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
-import { addFile, decide, removeFile, saveFormat, screen, setCard, setRow, undo, write } from '#lib/server/statements.js';
+import { addFile, decide, decideMany, removeFile, saveFormat, screen, setCard, setRow, undo, write } from '#lib/server/statements.js';
 
 const guard = async <T>(f: () => T | Promise<T>) => {
 	try {
@@ -18,6 +18,7 @@ export const GET = ({ url }) => guard(() => json(screen(getSqlite(), url.searchP
 /**
  * POST ?m=YYYY-MM&file=<name>, the body — the .xlsx itself: the file is read into the month's import and forgotten.
  * POST { action: card (card, accountId | name, personId, joint) | decide (key, card?, categoryId, always, ask, note) |
+ * decideMany (items: { key, ids, ask }[], categoryId | skip) |
  * row (id, categoryId?, decision?, month?, futures?, rate?) | format (signature, format, name) | remove (file) | write |
  * undo (keepRules), month } — answers with the screen again.
  */
@@ -40,6 +41,7 @@ export async function POST({ request, url }) {
 		let done: unknown = null;
 		if (b.action === 'card') setCard(db, b);
 		else if (b.action === 'decide') decide(db, b.month, b);
+		else if (b.action === 'decideMany') decideMany(db, b.month, b);
 		else if (b.action === 'row') setRow(db, b.month, b);
 		else if (b.action === 'format') saveFormat(db, b);
 		else if (b.action === 'remove') removeFile(db, b.month, String(b.file ?? ''));
