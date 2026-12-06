@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { portal } from '../portal.js';
 	import CircleHelp from '@lucide/svelte/icons/circle-help';
 	import { i18n } from '../i18n.svelte.js';
 	import { PART_LABELS, TOPICS } from './topics.js';
@@ -12,14 +13,6 @@
 	const tp = $derived(TOPICS[topic]?.[i18n.lang]);
 	const labels = $derived(PART_LABELS[i18n.lang]);
 	/** the texts are the app's own: only «**» is turned into a mark of weight */
-	/**
-	 * The sheet lives at the end of the page, not where the «?» stands: a block that measures itself (a container
-	 * query) would otherwise hold a fixed sheet inside its own box.
-	 */
-	function portal(node: HTMLElement) {
-		document.body.appendChild(node);
-		return { destroy: () => node.remove() };
-	}
 	const rich = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 </script>
 

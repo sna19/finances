@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sheetsOpen } from './Sheet.svelte';
 	import { untrack } from 'svelte';
 	import Banknote from '@lucide/svelte/icons/banknote';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -77,7 +78,7 @@
 	};
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !sheetsOpen() && onClose()} />
 
 <div class="backdrop" role="presentation" onclick={onClose}></div>
 <form class="sheet" aria-label={t('exp.title')} onsubmit={(e) => (e.preventDefault(), save(false))}>

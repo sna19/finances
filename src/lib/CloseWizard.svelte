@@ -188,7 +188,7 @@
 								{#if b.categoryId !== null && linking !== b.id}<button type="button" class="lnk" onclick={() => (linking = b.id)}>{catName(b.categoryId)}</button>
 								{:else}
 									<div class="link">
-										<CategoryPick {categories} value={b.categoryId} max={0} label={t('close.bank.link')} onPick={(id) => ((linking = null), act({ action: 'link', id: b.id, categoryId: id }))} />
+										<CategoryPick {categories} value={b.categoryId} max={0} label={t('close.bank.link')} onPick={(id) => ((linking = null), act({ action: 'link', id: b.id, categoryId: id }, true))} />
 										<button type="button" class="lnk" onclick={() => ((linking = null), act({ action: 'link', id: b.id, noLink: true }))}>{t('close.bank.noLink')}</button>
 									</div>
 								{/if}
@@ -222,7 +222,7 @@
 								<li class="item">
 									<span class="what"><b><span class="dot" style:--c={person(b.personId)?.tint}></span>{b.label || '—'}</b></span>
 									<span class="sum"><Money value={b.amount ?? 0} /></span>
-									<div class="link"><CategoryPick {categories} value={null} max={0} label={t('close.bank.link')} onPick={(id) => act({ action: 'link', id: b.id, categoryId: id })} /></div>
+									<div class="link"><CategoryPick {categories} value={null} max={0} label={t('close.bank.link')} onPick={(id) => act({ action: 'link', id: b.id, categoryId: id }, true)} /></div>
 								</li>
 							{/each}
 						</ul>

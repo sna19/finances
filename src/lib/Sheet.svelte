@@ -1,5 +1,12 @@
+<script lang="ts" module>
+	/** the sheets open, the latest last: Escape closes only the one on top */
+	const open: symbol[] = [];
+	/** a sheet of this kind is open over the screen: a window of another kind leaves Escape to it */
+	export const sheetsOpen = () => open.length > 0;
+</script>
+
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
 	import { t } from './i18n.svelte.js';
 
@@ -17,9 +24,12 @@
 		actions?: Snippet;
 	}
 	let { title, sub, onClose, children, actions }: Props = $props();
+	const me = Symbol();
+	open.push(me);
+	onDestroy(() => open.splice(open.indexOf(me), 1));
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && open.at(-1) === me && onClose()} />
 
 <div class="backdrop" role="presentation" onclick={onClose}></div>
 <div class="sheet" role="dialog" aria-modal="true" aria-label={title}>
