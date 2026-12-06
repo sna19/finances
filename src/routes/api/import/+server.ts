@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { InputError } from '#lib/server/budget.js';
 import { applyImport, dropCopies, parseWorkbook, sigCats, sigLines, type ParsedPart } from '#lib/server/importSheet.js';
-import { readXlsx } from '#lib/server/xlsx.js';
+import { readXlsx } from '#lib/import/xlsx.js';
 
 /** a short mark of a text: two months with the same mark carry the same numbers (a sheet copied and not filled) */
 function mark(s: string): string {

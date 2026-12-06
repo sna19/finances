@@ -3,6 +3,7 @@
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Lock from '@lucide/svelte/icons/lock';
 	import LockOpen from '@lucide/svelte/icons/lock-open';
+	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import { foldable } from './fold.js';
 	import Money from './Money.svelte';
@@ -18,6 +19,8 @@
 	 * waits in «итоги и закрытие». Closed: its results and the owner's conclusions; nothing is changed until opened.
 	 */
 	interface Props {
+		/** the month on screen: its statements are a link away */
+		month: string;
 		state: MonthState;
 		review: Review;
 		planOpen: boolean;
@@ -35,7 +38,7 @@
 		onPlanOpen: (open: boolean) => void;
 		onFilter: (f: 'unpaid' | 'over') => void;
 	}
-	let { state: st, review, planOpen, prev, unsorted, settleRest, journal, ended, onAct, onPlanOpen, onFilter }: Props = $props();
+	let { month, state: st, review, planOpen, prev, unsorted, settleRest, journal, ended, onAct, onPlanOpen, onFilter }: Props = $props();
 
 	const phase = $derived(phaseOf(st));
 	let closing = $state(false);
@@ -113,6 +116,7 @@
 		<p class="hint">{t('month.plan.hint')}</p>
 		<div class="acts">
 			<button class="primary" disabled={!review.plan} onclick={() => onAct('approve')}>{t('month.approve')}</button>
+			<a class="btn" href="/statements?m={month}"><FileSpreadsheet size={15} /> {t('stm.title')}</a>
 		</div>
 	{:else if phase === 'run'}
 		<p class="line">
@@ -129,6 +133,7 @@
 		{#if planOpen}<p class="open"><LockOpen size={15} /> {t('month.planOpen.hint')}</p>{/if}
 		<div class="acts">
 			<button class:on={planOpen} aria-pressed={planOpen} onclick={() => onPlanOpen(!planOpen)}>{#if planOpen}<Lock size={15} /> {t('month.planShut')}{:else}<LockOpen size={15} /> {t('month.planOpen')}{/if}</button>
+			<a class="btn" href="/statements?m={month}"><FileSpreadsheet size={15} /> {t('stm.title')}</a>
 			<button class:on={closing} class:due={ended && !closing} aria-expanded={closing} onclick={() => (closing = !closing)}>{t('month.toClose')}</button>
 			<button class="quiet" onclick={() => confirm(t('month.unapprove.ask')) && onAct('unapprove')}>{t('month.unapprove')}</button>
 		</div>
@@ -141,7 +146,7 @@
 					</li>
 					{#if unsorted !== null}
 						<li class:ok={unsorted === 0}>
-							{#if unsorted > 0}<CircleAlert size={16} /><span>{t('month.check.unsorted')}: <Money value={unsorted} cents="none" /></span>
+							{#if unsorted > 0}<CircleAlert size={16} /><span>{t('month.check.unsorted')}: <Money value={unsorted} cents="none" /> <a class="lnk" href="/statements?m={month}">{t('stm.title')}</a></span>
 							{:else if unsorted < 0}<CircleAlert size={16} /><span>{t('month.check.oversorted')}: <Money value={-unsorted} cents="none" /></span>
 							{:else}<Check size={16} /><span>{t('month.check.sorted')}</span>{/if}
 						</li>
@@ -167,6 +172,7 @@
 		{@render conclusions()}
 		<div class="acts">
 			<button onclick={() => onAct('reopen')}><LockOpen size={15} /> {t('month.reopen')}</button>
+			<a class="btn" href="/statements?m={month}"><FileSpreadsheet size={15} /> {t('stm.title')}</a>
 		</div>
 	{/if}
 </section>
@@ -271,7 +277,8 @@
 	}
 	.chips a,
 	.chips button,
-	.acts button {
+	.acts button,
+	.acts .btn {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -281,6 +288,8 @@
 		border-radius: 999px;
 		background: none;
 		font-size: 13px;
+		color: inherit;
+		text-decoration: none;
 		cursor: pointer;
 	}
 	.chips a {

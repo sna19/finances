@@ -32,6 +32,8 @@ export const accounts = sqliteTable('accounts', {
 	kind: text().notNull(),
 	name: text().notNull(),
 	joint: integer({ mode: 'boolean' }).notNull().default(false),
+	/** a card's last four digits (6.12.2026): its statements are known by them — never more of the number */
+	last4: text(),
 	sortOrder: integer().notNull().default(0),
 	archivedAt: text(),
 	createdAt: now()
@@ -198,9 +200,167 @@ export const expenses = sqliteTable(
 		amount: integer().notNull(),
 		note: text(),
 		cash: integer({ mode: 'boolean' }).notNull().default(false),
+		/** where it came from (6.12.2026): manual — typed | statement — a card's statement | bank — the bank's standing orders */
+		source: text().notNull().default('manual'),
+		/** the import that wrote it: undoing the import takes it away */
+		importId: integer(),
+		/** a foreign charge: its sum in hundredths of `currency`, and the rate it was counted at */
+		origAmount: integer(),
+		currency: text(),
+		rate: real(),
 		createdAt: now()
 	},
-	(t) => [index('expenses_month').on(t.month), index('expenses_category').on(t.categoryId)]
+	(t) => [index('expenses_month').on(t.month), index('expenses_category').on(t.categoryId), index('expenses_import').on(t.importId)]
+);
+
+/**
+ * A statement's format as it is remembered (6.12.2026, the month's end): known by the headings of its table — its
+ * signature — not by the card. `format` is lib/import/statement.ts's Format as JSON: the row of the headings and what
+ * each column holds. Made when a file is first read (the headings recognised) or by the columns' wizard.
+ */
+export const importFormats = sqliteTable('import_formats', {
+	id: integer().primaryKey({ autoIncrement: true }),
+	signature: text().notNull().unique(),
+	name: text(),
+	format: text().notNull(),
+	usedAt: text(),
+	createdAt: now()
+});
+
+/**
+ * The statements of a month (6.12.2026): one import per month, files added to it one after another. Nothing of it is
+ * in the month until «Записать»; written lines are expenses with `import_id`, and undoing the import takes them away.
+ * `files` — what was read of each file (its sheets, cards, totals) and the sheets that were not read, as JSON.
+ */
+export const imports = sqliteTable('imports', {
+	id: integer().primaryKey({ autoIncrement: true }),
+	month: text().notNull().unique(),
+	files: text().notNull().default('[]'),
+	createdAt: now(),
+	writtenAt: text()
+});
+
+/**
+ * A line of a statement in an import, with what was decided about it. The category, the month and the decision are
+ * the owner's for this line; when they are empty the rules and the statement decide (lib/server/statements.ts).
+ */
+export const importRows = sqliteTable(
+	'import_rows',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		importId: integer()
+			.notNull()
+			.references(() => imports.id),
+		file: text().notNull(),
+		sheet: text().notNull(),
+		row: integer().notNull(),
+		card: text(),
+		/** YYYY-MM-DD: the purchase, the charge */
+		date: text().notNull(),
+		charged: text(),
+		merchant: text().notNull(),
+		/** the merchant's key (lib/import/keys.ts) */
+		key: text().notNull(),
+		note: text().notNull().default(''),
+		/** what the card charges, in hundredths of `currency` */
+		amount: integer().notNull(),
+		currency: text().notNull().default('ILS'),
+		/** shekels for a unit of `currency`, for a foreign charge: the Bank of Israel's, or typed */
+		rate: real(),
+		deal: integer(),
+		dealCurrency: text(),
+		/** regular | parts | standing | refund */
+		kind: text().notNull(),
+		partN: integer(),
+		partOf: integer(),
+		partTotal: integer(),
+		branch: text(),
+		fingerprint: text().notNull(),
+		/** the owner's: the category of this line (an exception to the rule), the month it goes to, take | skip */
+		categoryId: integer(),
+		month: text(),
+		decision: text(),
+		/** a deal in parts: put its next payments into their months (the owner may untick it) */
+		futures: integer({ mode: 'boolean' }).notNull().default(true),
+		/** the record it became */
+		expenseId: integer()
+	},
+	(t) => [index('import_rows_import').on(t.importId), index('import_rows_fingerprint').on(t.fingerprint), index('import_rows_key').on(t.key)]
+);
+
+/**
+ * A rule «merchant → category» (6.12.2026): learnt once, kept for all months. `card` — for that card only; `ask` — the
+ * merchant is two-sided and is asked about every time (the last answer is a hint); `note` — the owner's own words about
+ * it, shown wherever it comes. A rule may keep only a note.
+ */
+export const merchantRules = sqliteTable(
+	'merchant_rules',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		key: text().notNull(),
+		card: text(),
+		categoryId: integer(),
+		ask: integer({ mode: 'boolean' }).notNull().default(false),
+		note: text(),
+		/** the merchant's name as a statement wrote it */
+		sample: text(),
+		hits: integer().notNull().default(0),
+		lastSeen: text(),
+		/** the import it was made in: undoing that import may take it away */
+		importId: integer(),
+		createdAt: now()
+	},
+	(t) => [index('merchant_rules_key').on(t.key)]
+);
+
+/** What an issuer's word for a business («ביטוח ופיננסים») has turned out to be in the family's categories: a hint */
+export const issuerHints = sqliteTable(
+	'issuer_hints',
+	{
+		word: text().notNull(),
+		categoryId: integer().notNull(),
+		hits: integer().notNull().default(1)
+	},
+	(t) => [primaryKey({ columns: [t.word, t.categoryId] })]
+);
+
+/**
+ * A payment that will come (6.12.2026): the next payments of a deal paid in parts, put into their months when its
+ * payment came in a statement. When it comes it is closed by its record; one that does not come is seen at the month's
+ * end. A month's plan of a category is its typed plan and what is expected in it.
+ */
+export const expectedPayments = sqliteTable(
+	'expected_payments',
+	{
+		id: integer().primaryKey({ autoIncrement: true }),
+		month: text().notNull(),
+		categoryId: integer().notNull(),
+		personId: integer().notNull(),
+		card: text(),
+		key: text().notNull(),
+		merchant: text().notNull(),
+		amount: integer().notNull(),
+		partN: integer().notNull(),
+		partOf: integer().notNull(),
+		partTotal: integer(),
+		importId: integer(),
+		/** open | paid | closed (will not come) */
+		status: text().notNull().default('open'),
+		expenseId: integer(),
+		createdAt: now()
+	},
+	(t) => [index('expected_month').on(t.month)]
+);
+
+/** The Bank of Israel's rate of a day, kept once read */
+export const fxRates = sqliteTable(
+	'fx_rates',
+	{
+		currency: text().notNull(),
+		date: text().notNull(),
+		rate: real().notNull()
+	},
+	(t) => [primaryKey({ columns: [t.currency, t.date] })]
 );
 
 /**

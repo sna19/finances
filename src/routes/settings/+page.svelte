@@ -21,6 +21,7 @@
 		name: string;
 		joint: boolean;
 		archived: boolean;
+		last4: string | null;
 	}
 	let people = $state<Person[]>([]);
 	let accounts = $state<Account[]>([]);
@@ -196,6 +197,7 @@
 						{#each KINDS as k (k)}<option value={k}>{t(`kind.${k}` as Key)}</option>{/each}
 					</select>
 					<input value={a.name} maxlength="80" aria-label={t('acc.name')} onchange={(e) => send({ action: 'account', id: a.id, name: e.currentTarget.value })} />
+					{#if a.kind === 'card'}<input class="last4" value={a.last4 ?? ''} inputmode="numeric" maxlength="4" placeholder="••••" aria-label={t('acc.last4')} title={t('acc.last4')} onchange={(e) => send({ action: 'account', id: a.id, last4: e.currentTarget.value.trim() || null })} />{/if}
 					<label class="joint"><input type="checkbox" checked={a.joint} onchange={(e) => send({ action: 'account', id: a.id, joint: e.currentTarget.checked })} /> {t('acc.joint')}</label>
 					<button class="link" onclick={() => send({ action: 'account', id: a.id, archived: !a.archived })}>{a.archived ? t('acc.restore') : t('acc.archive')}</button>
 				</div>
@@ -349,6 +351,12 @@
 	.arow input:not([type='checkbox']) {
 		flex: 1;
 		min-width: 9em;
+	}
+	.arow input.last4 {
+		flex: none;
+		width: 4.5em;
+		min-width: 0;
+		text-align: center;
 	}
 	.archived input,
 	.archived select {

@@ -3,6 +3,8 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
+	import BookOpen from '@lucide/svelte/icons/book-open';
 	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import { openDiary } from './diary.svelte.js';
@@ -70,6 +72,7 @@
 						<span class="dot" style:--c={p?.tint} title={p?.name}></span>
 						<span class="what"><span class="cat">{name(e.categoryId)}</span>{#if e.note}<span class="memo">{e.note}</span>{/if}</span>
 						{#if e.cash}<span class="cash" title={t('exp.cash')}><Banknote size={15} /></span>{/if}
+						{#if e.source === 'statement'}<span class="cash" title={t('stm.title')}><FileSpreadsheet size={15} aria-label={t('stm.title')} /></span>{/if}
 						<span class="sum"><Money value={e.amount} /></span>
 					</button>
 					<!-- owner 5.12.2026: «расходы тоже имеют три точки с возможностью добавить в дневник с написанием комментария» -->
@@ -78,6 +81,7 @@
 						<div class="emenu">
 							<button onclick={() => ((menu = null), openDiary({ kind: 'check', subject: `expense:${e.id}`, label: `${e.note || name(e.categoryId)} · ${(e.amount / 100).toLocaleString(i18n.locale)} · ${e.date.slice(8)}.${e.date.slice(5, 7)}`, personId: e.personId }))}><NotebookPen size={16} /> {t('diary.toDiary')}</button>
 							{#if !locked}<button onclick={() => ((menu = null), onEdit(e))}><Pencil size={16} /> {t('goal.edit')}</button>{/if}
+							{#if e.source === 'statement' && e.note}<a href="/rules?q={encodeURIComponent(e.note.split(' · ')[0])}"><BookOpen size={16} /> {t('rules.open')}</a>{/if}
 						</div>
 					{/if}
 				</li>
@@ -238,7 +242,8 @@
 		gap: 6px;
 		padding: 2px 0 10px;
 	}
-	.emenu button {
+	.emenu button,
+	.emenu a {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -249,6 +254,7 @@
 		background: var(--surface);
 		color: inherit;
 		font-size: 14px;
+		text-decoration: none;
 		cursor: pointer;
 	}
 </style>

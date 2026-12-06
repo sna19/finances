@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { listPeople } from './budget.js';
 import { applyImport, dropCopies, parseWorkbook, type ImportStats } from './importSheet.js';
-import { readXlsx, type XSheet } from './xlsx.js';
+import { readXlsx, type XSheet } from '../import/xlsx.js';
 
 /**
  * A one-off carry-over done by the developer at the owner's request (see seed/README.md): the app sits behind the

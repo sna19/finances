@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import Banknote from '@lucide/svelte/icons/banknote';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import CategoryPick from './CategoryPick.svelte';
 	import HelpIcon from './help/HelpIcon.svelte';
 	import type { Category } from './frame.js';
 	import { evalAmount, fmt } from './money.js';
@@ -49,10 +50,6 @@
 	let busy = $state(false);
 	let amountEl: HTMLInputElement;
 
-	const live = $derived(categories.filter((c) => !c.archived || c.id === categoryId));
-	const groups = $derived(live.filter((c) => c.isGroup).map((g) => ({ g, items: live.filter((c) => !c.isGroup && c.parentId === g.id) })).filter((x) => x.items.length));
-	const loose = $derived(live.filter((c) => !c.isGroup && c.parentId === null));
-	const quick = $derived(recent.map((id) => live.find((c) => c.id === id && !c.isGroup)).filter((c): c is Category => !!c).slice(0, 6));
 	const value = $derived(evalAmount(amount));
 
 	async function save(more: boolean) {
@@ -95,20 +92,7 @@
 	</label>
 
 	<span class="lbl">{t('frame.cat')}</span>
-	{#if quick.length}
-		<div class="quick">
-			{#each quick as c (c.id)}<button type="button" class:on={categoryId === c.id} aria-pressed={categoryId === c.id} onclick={() => (categoryId = c.id)}>{c.name}</button>{/each}
-		</div>
-	{/if}
-	<select aria-label={t('frame.cat')} bind:value={categoryId}>
-		<option value={null} disabled>{t('exp.pick')}</option>
-		{#each loose as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-		{#each groups as x (x.g.id)}
-			<optgroup label={x.g.name}>
-				{#each x.items as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-			</optgroup>
-		{/each}
-	</select>
+	<CategoryPick {categories} value={categoryId} quick={recent} onPick={(id) => (categoryId = id)} />
 
 	{#if people.length > 1}
 		<span class="lbl">{t('exp.who')}</span>
@@ -190,8 +174,7 @@
 		display: grid;
 		gap: 4px;
 	}
-	input:not([type='checkbox']),
-	select {
+	input:not([type='checkbox']) {
 		box-sizing: border-box;
 		width: 100%;
 		min-height: 42px;
@@ -210,26 +193,6 @@
 	}
 	.bad {
 		border-color: var(--down) !important;
-	}
-	.quick {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.quick button {
-		min-height: 34px;
-		padding: 0 12px;
-		border: 1px solid var(--line);
-		border-radius: 999px;
-		background: var(--bg);
-		font-size: 14px;
-		cursor: pointer;
-	}
-	.quick button.on {
-		border-color: var(--text);
-		background: var(--text);
-		color: var(--bg);
-		font-weight: 600;
 	}
 	.seg {
 		display: grid;

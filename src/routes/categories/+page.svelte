@@ -1113,7 +1113,7 @@
 		</section>
 	{/if}
 	{#if data.categories.length && !tplMode}
-		<MonthCard state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
+		<MonthCard month={data.month} state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
 	{/if}
 	{#if data.categories.length}
 		{#if dueLeft.length && !planLocked && !tplMode}

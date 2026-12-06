@@ -10,7 +10,7 @@ import { assertOpen } from './months.js';
  * without records.
  */
 
-const SEL = `select id, month, date, category_id as categoryId, person_id as personId, amount_expr as amountExpr, amount, note, cash from expenses`;
+const SEL = `select id, month, date, category_id as categoryId, person_id as personId, amount_expr as amountExpr, amount, note, cash, source from expenses`;
 const row = (r: Omit<Expense, 'cash'> & { cash: number }): Expense => ({ ...r, cash: !!r.cash });
 
 export const listExpenses = (db: Database.Database, month: string): Expense[] => (db.prepare(`${SEL} where month = ? order by date desc, id desc`).all(month) as (Omit<Expense, 'cash'> & { cash: number })[]).map(row);

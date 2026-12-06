@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { statementA, statementB, statementC } from '../import/fixtures.js';
+import { openDb } from './db.js';
+import { InputError, listPeople, saveAccount, setPeriod } from './budget.js';
+import { saveCategory } from './frame.js';
+import { listExpenses, saveExpense } from './expenses.js';
+import { closeMonth } from './months.js';
+import { addFile, decide, preview, setCard, setRow, undo, write, type Fetch } from './statements.js';
+
+/** the Bank of Israel, as the tests have it: a dollar is 3.70 on every working day of November and December */
+const boi: Fetch = async () => {
+	const rows = ['SERIES_CODE,TIME_PERIOD,OBS_VALUE'];
+	for (let d = Date.UTC(2026, 10, 1); d <= Date.UTC(2026, 11, 31); d += 864e5) if (![5, 6].includes(new Date(d).getUTCDay())) rows.push(`RER_USD_ILS,${new Date(d).toISOString().slice(0, 10)},3.70`);
+	return rows.join('\n');
+};
+const offline: Fetch = async () => {
+	throw new Error('offline');
+};
+
+function setup() {
+	const { sqlite: db } = openDb(':memory:');
+	setPeriod(db, { day: 10, naming: 'start' });
+	const [a, b] = listPeople(db);
+	const cat = (name: string) => saveCategory(db, { name });
+	const c = { food: cat('Еда'), home: cat('Дом'), subs: cat('Подписки'), gifts: cat('Подарки'), bills: cat('Коммуналка'), misc: cat('Разное') };
+	const cardA = saveAccount(db, { personId: a.id, kind: 'card', name: 'Карта А' });
+	return { db, a, b, c, cardA };
+}
+const where = (p: ReturnType<typeof preview>, merchant: string) => p.rows.filter((r) => r.merchant === merchant).map((r) => r.where);
+const row = (p: ReturnType<typeof preview>, merchant: string) => p.rows.find((r) => r.merchant === merchant)!;
+
+describe('the month\'s statements', () => {
+	it('a file read once: the same file again adds nothing; an unknown card is asked once', async () => {
+		const { db, a, cardA } = setup();
+		const info = await addFile(db, '2026-11', 'a.xlsx', statementA(), offline);
+		expect(info.sheets).toMatchObject([{ card: '1111', lines: 5, again: 0 }]);
+		const again = await addFile(db, '2026-11', 'a.xlsx', statementA(), offline);
+		expect(again.sheets[0].again).toBe(5);
+		let p = preview(db, '2026-11');
+		expect(p.rows).toHaveLength(5);
+		expect(p.counts).toEqual({ card: 5 });
+		expect(p.cards).toMatchObject([{ card: '1111', accountId: null, n: 5, sum: 56240, total: 56240 }]);
+		setCard(db, { card: '1111', accountId: cardA });
+		p = preview(db, '2026-11');
+		expect(p.cards[0]).toMatchObject({ accountId: cardA, personId: a.id });
+		expect(p.counts.card).toBeUndefined();
+		expect(() => setCard(db, { card: '12' })).toThrow(InputError);
+	});
+
+	it('the month by the day of charge: the bill of the 10th of December closes November', async () => {
+		const { db, cardA } = setup();
+		setCard(db, { card: '1111', accountId: cardA });
+		await addFile(db, '2026-11', 'a.xlsx', statementA('11-12-2026'), offline);
+		expect(preview(db, '2026-11').rows.every((r) => r.suggested === '2026-12')).toBe(true);
+		expect(preview(db, '2026-11').counts.other).toBe(5);
+		const { db: db2, cardA: c2 } = setup();
+		setCard(db2, { card: '1111', accountId: c2 });
+		await addFile(db2, '2026-11', 'a.xlsx', statementA('10-12-2026'), offline);
+		expect(preview(db2, '2026-11').rows.every((r) => r.suggested === '2026-11')).toBe(true);
+	});
+
+	it('a merchant answered once — for this time, or always; «ask always» asks again with a hint', async () => {
+		const { db, b, c } = setup();
+		setCard(db, { card: '2222', name: 'Карта Б', personId: b.id });
+		await addFile(db, '2026-11', 'b.xlsx', statementB('2222', '10/12/2026'), boi);
+		let p = preview(db, '2026-11');
+		expect(p.counts.decide).toBe(7);
+		expect(row(p, 'CLOUDY').amount).toBe(3700);
+		decide(db, '2026-11', { key: 'סופר דוגמה', categoryId: c.food, always: true, note: 'большой магазин' });
+		decide(db, '2026-11', { key: 'מכולת השכונה', categoryId: c.food, always: false });
+		decide(db, '2026-11', { key: 'paypal · streamflix', categoryId: c.subs, always: false, ask: true });
+		p = preview(db, '2026-11');
+		expect(row(p, 'סופר דוגמה')).toMatchObject({ where: 'month', categoryId: c.food, how: 'exact', ruleNote: 'большой магазин' });
+		expect(row(p, 'מכולת השכונה 12')).toMatchObject({ where: 'month', how: 'own' });
+		expect(row(p, 'PAYPAL *STREAMFLIX')).toMatchObject({ where: 'month', how: 'own', ask: true, hint: c.subs });
+		expect(row(p, 'דמי כרטיס').where).toBe('zero');
+		// the next month: the rule answers by itself, «only this time» is asked again, «ask always» asks with its hint
+		await addFile(db, '2026-12', 'b.xlsx', statementB('2222', '09/01/2027'), boi);
+		const q = preview(db, '2026-12');
+		expect(row(q, 'סופר דוגמה')).toMatchObject({ where: 'month', categoryId: c.food });
+		expect(row(q, 'מכולת השכונה 12').where).toBe('decide');
+		expect(row(q, 'PAYPAL *STREAMFLIX')).toMatchObject({ where: 'decide', hint: c.subs });
+	});
+
+	it('written: records of the month with the facts; a deal in parts puts its next payments into their months; undone as a whole', async () => {
+		const { db, b, c } = setup();
+		setCard(db, { card: '2222', name: 'Карта Б', personId: b.id });
+		await addFile(db, '2026-11', 'b.xlsx', statementB('2222', '10/12/2026'), boi);
+		for (const [key, cat] of [['רהיטי בדיה', c.home], ['מכולת השכונה', c.food], ['paypal · streamflix', c.subs], ['העברה ב bit בנ · דני', c.gifts], ['סופר דוגמה', c.food], ['cloudy', c.subs], ['audible', c.subs]] as const)
+			decide(db, '2026-11', { key, categoryId: cat, always: true });
+		let p = preview(db, '2026-11');
+		expect(p.counts).toEqual({ month: 7, zero: 1 });
+		const parts = row(p, 'רהיטי בדיה');
+		expect(parts.futures).toEqual([
+			{ month: '2026-12', n: 4, amount: 20000 },
+			{ month: '2027-01', n: 5, amount: 20000 },
+			{ month: '2027-02', n: 6, amount: 20000 }
+		]);
+		const done = write(db, '2026-11');
+		expect(done).toEqual({ written: 7, sum: 153100 + 3700 + 3330 });
+		const spent = listExpenses(db, '2026-11');
+		expect(spent).toHaveLength(7);
+		expect(spent.find((e) => e.note?.startsWith('רהיטי'))).toMatchObject({ categoryId: c.home, personId: b.id, amount: 20000, note: 'רהיטי בדיה · 3/6' });
+		expect((db.prepare('select fact from category_months where category_id = ? and person_id = ? and month = ?').get(c.food, b.id, '2026-11') as { fact: number }).fact).toBe(6100 + 102500);
+		expect(db.prepare(`select month, part_n as n from expected_payments where status = 'open' order by month`).all()).toEqual([
+			{ month: '2026-12', n: 4 },
+			{ month: '2027-01', n: 5 },
+			{ month: '2027-02', n: 6 }
+		]);
+		p = preview(db, '2026-11');
+		expect(p.counts).toEqual({ written: 7, zero: 1 });
+		// December: a payment of another number than expected is a conflict; the 4th one closes what was expected
+		await addFile(db, '2026-12', 'wrong.xlsx', statementB('2222', '09/01/2027', 3), boi);
+		expect(row(preview(db, '2026-12'), 'רהיטי בדיה')).toMatchObject({ where: 'conflict', conflict: { kind: 'part', expected: 4 } });
+		undo(db, '2026-12');
+		await addFile(db, '2026-12', 'b.xlsx', statementB('2222', '09/01/2027', 4), boi);
+		const d = row(preview(db, '2026-12'), 'רהיטי בדיה');
+		expect(d).toMatchObject({ where: 'month', conflict: null, futures: [] });
+		expect(d.expected).not.toBeNull();
+		write(db, '2026-12');
+		expect(db.prepare(`select part_n as n, status from expected_payments where month = '2026-12'`).get()).toEqual({ n: 4, status: 'paid' });
+		undo(db, '2026-12');
+		expect(db.prepare(`select status from expected_payments where month = '2026-12'`).get()).toEqual({ status: 'open' });
+		// undone: the records leave, the facts follow, the payments it expected leave the months to come
+		undo(db, '2026-11', false);
+		expect(listExpenses(db, '2026-11')).toEqual([]);
+		expect(db.prepare('select fact from category_months where category_id = ? and month = ?').get(c.food, '2026-11')).toBeUndefined();
+		expect(db.prepare('select count(*) as n from expected_payments').get()).toEqual({ n: 0 });
+		expect(db.prepare('select count(*) as n from merchant_rules').get()).toEqual({ n: 0 });
+		expect(preview(db, '2026-11').importId).toBeNull();
+	});
+
+	it('conflicts: a possible double of a typed record, a standing order twice, a foreign charge without a rate', async () => {
+		const { db, a, c, cardA } = setup();
+		setCard(db, { card: '3333', accountId: cardA });
+		saveExpense(db, { month: '2026-11', date: '2026-11-17', categoryId: c.food, personId: a.id, amountExpr: '1005' });
+		await addFile(db, '2026-11', 'c.xlsx', statementC(), offline);
+		for (const [key, cat] of [['חשמל דוגמה', c.bills], ['ביטוח בדיה', c.bills], ['מכולת השכונה', c.food]] as const) decide(db, '2026-11', { key, categoryId: cat, always: true });
+		let p = preview(db, '2026-11');
+		// the bill of Dec 10 closes November
+		expect(p.rows.every((r) => r.suggested === '2026-11')).toBe(true);
+		expect(row(p, 'מכולת השכונה 7')).toMatchObject({ where: 'conflict', conflict: { kind: 'dup', expense: { amount: 100500 } } });
+		expect(row(p, 'חשמל דוגמה')).toMatchObject({ where: 'repeat', repeat: { prev: null, changed: false } });
+		setRow(db, '2026-11', { id: row(p, 'מכולת השכונה 7').id, decision: 'skip' });
+		expect(where(preview(db, '2026-11'), 'מכולת השכונה 7')).toEqual(['skipped']);
+		// no rate: the line asks for one
+		const { db: db2, b } = setup();
+		setCard(db2, { card: '2222', name: 'Б', personId: b.id });
+		await addFile(db2, '2026-11', 'b.xlsx', statementB('2222', '10/12/2026'), offline);
+		const cloudy = row(preview(db2, '2026-11'), 'CLOUDY');
+		expect(cloudy).toMatchObject({ where: 'conflict', amount: null, conflict: { kind: 'rate' } });
+		setRow(db2, '2026-11', { id: cloudy.id, rate: 3.5 });
+		expect(row(preview(db2, '2026-11'), 'CLOUDY')).toMatchObject({ amount: 3500, where: 'decide' });
+	});
+
+	it('a closed month takes nothing', async () => {
+		const { db } = setup();
+		closeMonth(db, '2026-11');
+		await expect(addFile(db, '2026-11', 'a.xlsx', statementA(), offline)).rejects.toThrow(InputError);
+	});
+});

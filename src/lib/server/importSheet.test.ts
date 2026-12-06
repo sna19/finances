@@ -7,7 +7,7 @@ import { listCategories, monthCells } from './frame.js';
 import { listGoals } from './goals.js';
 import { listTrips } from './trips.js';
 import { applyImport, dropCopies, parseWorkbook } from './importSheet.js';
-import { readXlsx, type XSheet } from './xlsx.js';
+import { readXlsx, type XSheet } from '../import/xlsx.js';
 
 /** a sheet from «A1: value» pairs; a value starting with «=» is a formula with its cached value after «|» */
 function sheet(name: string, cells: Record<string, string | number>): XSheet {

@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { CARRY_DEFAULT, signOf, type Section } from '../balance.js';
 import { evalAmount } from '../money.js';
 import { InputError } from './budget.js';
-import { colName, colNum, type XCell, type XSheet } from './xlsx.js';
+import { colName, colNum, type XCell, type XSheet } from '../import/xlsx.js';
 
 /**
  * Stage 3 — the owner's spreadsheet carried over. A sheet per month, named «MM-YYYY»; a sheet with a word before

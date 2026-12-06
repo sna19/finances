@@ -19,6 +19,8 @@ export interface Account {
 	name: string;
 	joint: boolean;
 	archived: boolean;
+	/** a card's last four digits, as its statements show it */
+	last4: string | null;
 }
 
 const LINE = `select id, month, person_id as personId, section, account_id as accountId, label, expr, amount, transfer_to as transferTo,
@@ -44,7 +46,7 @@ export function setPeriod(db: Database.Database, v: unknown) {
 export const listPeople = (db: Database.Database) => db.prepare('select id, name, color from people order by sort_order, id').all() as Person[];
 export function listAccounts(db: Database.Database, withArchived = false): Account[] {
 	const rows = db
-		.prepare(`select id, person_id as personId, kind, name, joint, archived_at as archivedAt from accounts ${withArchived ? '' : 'where archived_at is null'} order by sort_order, id`)
+		.prepare(`select id, person_id as personId, kind, name, joint, last4, archived_at as archivedAt from accounts ${withArchived ? '' : 'where archived_at is null'} order by sort_order, id`)
 		.all() as (Omit<Account, 'joint' | 'archived'> & { joint: number; archivedAt: string | null })[];
 	return rows.map(({ archivedAt, ...r }) => ({ ...r, joint: !!r.joint, archived: archivedAt !== null }));
 }
@@ -171,6 +173,13 @@ export function saveAccount(db: Database.Database, b: Record<string, unknown>): 
 		db.prepare('update accounts set kind = ? where id = ?').run(b.kind, id);
 	}
 	if (b.joint !== undefined) db.prepare('update accounts set joint = ? where id = ?').run(b.joint ? 1 : 0, id);
+	if (b.last4 !== undefined) {
+		const v = b.last4 === null || b.last4 === '' ? null : String(b.last4);
+		if (v !== null && !/^\d{4}$/.test(v)) throw new InputError('Карта — последние 4 цифры');
+		// one number — one card: a card reissued takes it from the old one
+		if (v !== null) db.prepare('update accounts set last4 = null where last4 = ? and id <> ?').run(v, id);
+		db.prepare('update accounts set last4 = ? where id = ?').run(v, id);
+	}
 	if (b.archived !== undefined) db.prepare('update accounts set archived_at = ? where id = ?').run(b.archived ? new Date().toISOString() : null, id);
 	return id;
 }

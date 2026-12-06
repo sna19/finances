@@ -357,7 +357,9 @@ export function removeCategories(db: Database.Database, ids: unknown): { deleted
 		!!db.prepare('select 1 from category_months where category_id = ? limit 1').get(id) ||
 		!!db.prepare('select 1 from category_tag_months where category_id = ? limit 1').get(id) ||
 		!!db.prepare('select 1 from goals where category_id = ? limit 1').get(id) ||
-		!!db.prepare('select 1 from plan_items where category_id = ? limit 1').get(id);
+		!!db.prepare('select 1 from plan_items where category_id = ? limit 1').get(id) ||
+		!!db.prepare('select 1 from merchant_rules where category_id = ? limit 1').get(id) ||
+		!!db.prepare('select 1 from expected_payments where category_id = ? limit 1').get(id);
 	const out = { deleted: 0, archived: 0 };
 	db.transaction(() => {
 		const archive = db.prepare(`update categories set archived_at = coalesce(archived_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) where id = ?`);
@@ -426,6 +428,10 @@ export function mergeCategories(db: Database.Database, fromId: unknown, intoId: 
 		db.prepare('delete from category_months where category_id = ?').run(from.id);
 		db.prepare('update goals set category_id = ? where category_id = ?').run(into.id, from.id);
 		db.prepare('update plan_items set category_id = ? where category_id = ?').run(into.id, from.id);
+		// the statements' rules, hints, expected payments and lines go along (6.12.2026)
+		for (const t of ['merchant_rules', 'expected_payments', 'import_rows']) db.prepare(`update ${t} set category_id = ? where category_id = ?`).run(into.id, from.id);
+		db.prepare('update or ignore issuer_hints set category_id = ? where category_id = ?').run(into.id, from.id);
+		db.prepare('delete from issuer_hints where category_id = ?').run(from.id);
 		db.prepare('update categories set parent_id = ? where parent_id = ?').run(into.id, from.id);
 		moveCellComments(db, from.id, into.id);
 		// the parts under tags go along; where both had a part of one tag, the sums add up

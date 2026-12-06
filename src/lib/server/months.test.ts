@@ -21,7 +21,7 @@ describe('the month\'s journal', () => {
 		const { db, a, food, fuel } = setup();
 		setCell(db, { month: M, categoryId: food, personId: a.id, planExpr: '1000', factExpr: '300' });
 		const id = saveExpense(db, { month: M, date: '2026-10-12', categoryId: food, personId: a.id, amountExpr: '40+10', note: 'рынок', cash: true });
-		expect(listExpenses(db, M)).toEqual([{ id, month: M, date: '2026-10-12', categoryId: food, personId: a.id, amountExpr: '40+10', amount: 5000, note: 'рынок', cash: true }]);
+		expect(listExpenses(db, M)).toEqual([{ id, month: M, date: '2026-10-12', categoryId: food, personId: a.id, amountExpr: '40+10', amount: 5000, note: 'рынок', cash: true, source: 'manual' }]);
 		expect(cell(db, food, a.id)).toMatchObject({ fact: 35000, factExpr: '300', plan: 100000 });
 		// typed into the cell — the whole: 400 with 50 in records leaves 350 without one
 		setCell(db, { month: M, categoryId: food, personId: a.id, factExpr: '400' });
