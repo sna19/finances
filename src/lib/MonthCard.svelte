@@ -1,10 +1,11 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
-	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Lock from '@lucide/svelte/icons/lock';
 	import LockOpen from '@lucide/svelte/icons/lock-open';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import HelpIcon from './help/HelpIcon.svelte';
+	import CloseWizard from './CloseWizard.svelte';
+	import type { Category } from './frame.js';
 	import { foldable } from './fold.js';
 	import Money from './Money.svelte';
 	import { phaseOf, type MonthState, type Review, type ReviewRow } from './month.js';
@@ -37,8 +38,13 @@
 		onAct: (action: string, extra?: Record<string, unknown>) => Promise<boolean>;
 		onPlanOpen: (open: boolean) => void;
 		onFilter: (f: 'unpaid' | 'over') => void;
+		/** for the closing: the categories to link a standing order to, the people with their colour */
+		categories: Category[];
+		people: { id: number; name: string; tint: string }[];
+		/** the closing changed the month's numbers: the screen reads them again */
+		onChanged: () => void;
 	}
-	let { month, state: st, review, planOpen, prev, unsorted, settleRest, journal, ended, onAct, onPlanOpen, onFilter }: Props = $props();
+	let { month, state: st, review, planOpen, prev, unsorted, settleRest, journal, ended, onAct, onPlanOpen, onFilter, categories, people, onChanged }: Props = $props();
 
 	const phase = $derived(phaseOf(st));
 	let closing = $state(false);
@@ -52,7 +58,9 @@
 	const unpaidSum = $derived(sum(review.unpaid, (r) => r.unpaid));
 	const steps = ['plan', 'run', 'closed'] as const;
 	async function close() {
-		if (await onAct('close', { note })) closing = false;
+		const ok = await onAct('close', { note });
+		if (ok) closing = false;
+		return ok;
 	}
 </script>
 
@@ -138,32 +146,7 @@
 			<button class="quiet" onclick={() => confirm(t('month.unapprove.ask')) && onAct('unapprove')}>{t('month.unapprove')}</button>
 		</div>
 		{#if closing}
-			<div class="closing">
-				<ul class="checks">
-					<li class:ok={!review.unpaid.length}>
-						{#if review.unpaid.length}<CircleAlert size={16} /><span>{t('month.check.unpaid')}: {review.unpaid.length} · <Money value={unpaidSum} cents="none" /> <button class="lnk" onclick={() => onFilter('unpaid')}>{t('month.show')}</button></span>
-						{:else}<Check size={16} /><span>{t('month.check.unpaid.ok')}</span>{/if}
-					</li>
-					{#if unsorted !== null}
-						<li class:ok={unsorted === 0}>
-							{#if unsorted > 0}<CircleAlert size={16} /><span>{t('month.check.unsorted')}: <Money value={unsorted} cents="none" /> <a class="lnk" href="/statements?m={month}">{t('stm.title')}</a></span>
-							{:else if unsorted < 0}<CircleAlert size={16} /><span>{t('month.check.oversorted')}: <Money value={-unsorted} cents="none" /></span>
-							{:else}<Check size={16} /><span>{t('month.check.sorted')}</span>{/if}
-						</li>
-					{/if}
-					{#if settleRest !== null}
-						<li class:ok={settleRest <= 0}>
-							{#if settleRest > 0}<CircleAlert size={16} /><span>{t('month.check.settle')}: <Money value={settleRest} cents="none" /></span>
-							{:else}<Check size={16} /><span>{t('month.check.settled')}</span>{/if}
-						</li>
-					{/if}
-				</ul>
-				{@render results()}
-				{@render conclusions()}
-				<div class="acts">
-					<button class="primary" onclick={close}><Lock size={15} /> {t('month.close')}</button>
-				</div>
-			</div>
+			<CloseWizard {month} {categories} {people} {unsorted} unpaid={{ n: review.unpaid.length, sum: unpaidSum }} {settleRest} {results} {conclusions} hasNote={!!note.trim()} {onChanged} onClose={close} onShowUnpaid={() => onFilter('unpaid')} />
 		{/if}
 	{:else}
 		<p class="line"><Lock size={15} /> {t('month.closed')} {day(st.closedAt)}</p>
@@ -336,44 +319,6 @@
 		border-radius: 8px;
 		box-shadow: inset 0 0 0 2px var(--accent);
 		font-size: 13px;
-	}
-	.closing {
-		margin-top: 12px;
-		padding-top: 4px;
-		border-top: 1px solid var(--line);
-	}
-	.checks {
-		display: grid;
-		gap: 6px;
-		margin: 10px 0 0;
-		padding: 0;
-		list-style: none;
-		font-size: 14px;
-	}
-	.checks li {
-		display: grid;
-		grid-template-columns: 16px minmax(0, 1fr);
-		align-items: start;
-		gap: 8px;
-		color: var(--down);
-	}
-	.checks li.ok {
-		color: var(--up);
-	}
-	.checks li > :global(svg) {
-		margin-top: 2px;
-	}
-	.checks span {
-		color: var(--text);
-	}
-	.lnk {
-		padding: 0;
-		border: none;
-		background: none;
-		color: inherit;
-		font: inherit;
-		text-decoration: underline;
-		cursor: pointer;
 	}
 	.res {
 		display: flex;

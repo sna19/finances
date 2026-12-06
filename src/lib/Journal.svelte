@@ -5,6 +5,7 @@
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import BookOpen from '@lucide/svelte/icons/book-open';
+	import Landmark from '@lucide/svelte/icons/landmark';
 	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import { openDiary } from './diary.svelte.js';
@@ -73,6 +74,7 @@
 						<span class="what"><span class="cat">{name(e.categoryId)}</span>{#if e.note}<span class="memo">{e.note}</span>{/if}</span>
 						{#if e.cash}<span class="cash" title={t('exp.cash')}><Banknote size={15} /></span>{/if}
 						{#if e.source === 'statement'}<span class="cash" title={t('stm.title')}><FileSpreadsheet size={15} aria-label={t('stm.title')} /></span>{/if}
+						{#if e.source === 'bank'}<span class="cash" title={t('close.step.bank')}><Landmark size={15} aria-label={t('close.step.bank')} /></span>{/if}
 						<span class="sum"><Money value={e.amount} /></span>
 					</button>
 					<!-- owner 5.12.2026: «расходы тоже имеют три точки с возможностью добавить в дневник с написанием комментария» -->

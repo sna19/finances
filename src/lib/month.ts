@@ -27,8 +27,8 @@ export interface Expense {
 	amount: number;
 	note: string | null;
 	cash: boolean;
-	/** where the record came from: typed, or a card's statement */
-	source?: 'manual' | 'statement';
+	/** where the record came from: typed, a card's statement, the bank's standing order confirmed at the closing */
+	source?: 'manual' | 'statement' | 'bank';
 }
 
 /** What the month counts of a cell's plan: nothing of one switched off */

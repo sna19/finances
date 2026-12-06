@@ -24,9 +24,9 @@ export interface Account {
 }
 
 const LINE = `select id, month, person_id as personId, section, account_id as accountId, label, expr, amount, transfer_to as transferTo,
-	settles, carry, note, sort_order as sortOrder from lines`;
-type RawLine = Omit<Line, 'settles'> & { settles: number };
-const line = (r: RawLine): Line => ({ ...r, settles: !!r.settles });
+	settles, carry, note, sort_order as sortOrder, category_id as categoryId, no_link as noLink from lines`;
+type RawLine = Omit<Line, 'settles' | 'noLink'> & { settles: number; noLink: number };
+const line = (r: RawLine): Line => ({ ...r, settles: !!r.settles, noLink: !!r.noLink });
 
 /** When the family's month starts, and which calendar month names it; the calendar month until they say otherwise */
 export function getPeriod(db: Database.Database): Period {
@@ -60,8 +60,8 @@ export function getMonth(db: Database.Database, month: string) {
 }
 
 const insert = (db: Database.Database) =>
-	db.prepare(`insert into lines (month, person_id, section, account_id, label, expr, amount, transfer_to, carry, note, sort_order)
-	            values (@month, @personId, @section, @accountId, @label, @expr, @amount, @transferTo, @carry, @note, @sortOrder)`);
+	db.prepare(`insert into lines (month, person_id, section, account_id, label, expr, amount, transfer_to, carry, note, sort_order, category_id, no_link)
+	            values (@month, @personId, @section, @accountId, @label, @expr, @amount, @transferTo, @carry, @note, @sortOrder, @categoryId, @noLink)`);
 
 /**
  * Starts a month: what the latest earlier month hands on (standing orders with their sums, cards and incomes as
@@ -73,14 +73,14 @@ export function openMonth(db: Database.Database, month: string): Line[] {
 		const add = insert(db);
 		if (!monthLines(db, month).length) {
 			const prev = (db.prepare('select max(month) as m from lines where month < ?').get(month) as { m: string | null }).m;
-			if (prev) for (const l of carried(monthLines(db, prev), month)) add.run(l);
+			if (prev) for (const l of carried(monthLines(db, prev), month)) add.run({ ...l, noLink: l.noLink ? 1 : 0 });
 		}
 		const have = new Set(monthLines(db, month).map((l) => l.accountId));
 		let n = (db.prepare('select coalesce(max(sort_order), 0) as n from lines where month = ?').get(month) as { n: number }).n;
 		for (const a of listAccounts(db)) {
 			if (have.has(a.id) || a.kind === 'cash') continue;
 			const section: Section = a.kind === 'card' ? 'cards' : 'start';
-			add.run({ month, personId: a.personId, section, accountId: a.id, label: a.name, expr: null, amount: null, transferTo: null, carry: 'label', note: null, sortOrder: ++n });
+			add.run({ month, personId: a.personId, section, accountId: a.id, label: a.name, expr: null, amount: null, transferTo: null, carry: 'label', note: null, sortOrder: ++n, categoryId: null, noLink: 0 });
 		}
 	})();
 	return monthLines(db, month);
@@ -96,7 +96,7 @@ export function addLine(db: Database.Database, b: Record<string, unknown>): Line
 	if (!isSection(b.section)) throw new InputError('Неверный раздел');
 	const pid = personId(db, b.personId);
 	const n = (db.prepare('select coalesce(max(sort_order), 0) as n from lines where month = ?').get(b.month) as { n: number }).n;
-	const id = insert(db).run({ month: b.month, personId: pid, section: b.section, accountId: null, label: '', expr: null, amount: null, transferTo: null, carry: CARRY_DEFAULT[b.section], note: null, sortOrder: n + 1 }).lastInsertRowid;
+	const id = insert(db).run({ month: b.month, personId: pid, section: b.section, accountId: null, label: '', expr: null, amount: null, transferTo: null, carry: CARRY_DEFAULT[b.section], note: null, sortOrder: n + 1, categoryId: null, noLink: 0 }).lastInsertRowid;
 	return editLine(db, Number(id), b);
 }
 
@@ -127,6 +127,15 @@ export function editLine(db: Database.Database, id: number, b: Record<string, un
 		set.carry = b.carry;
 	}
 	if (b.note !== undefined) set.note = typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 1000) : null;
+	if (b.categoryId !== undefined) {
+		if (b.categoryId !== null && !db.prepare('select 1 from categories where id = ? and is_group = 0').get(b.categoryId)) throw new InputError('Выберите категорию');
+		set.category_id = b.categoryId;
+		if (b.categoryId !== null) set.no_link = 0;
+	}
+	if (b.noLink !== undefined) {
+		set.no_link = b.noLink ? 1 : 0;
+		if (b.noLink) set.category_id = null;
+	}
 	if (b.section !== undefined && b.id !== undefined) {
 		if (!isSection(b.section)) throw new InputError('Неверный раздел');
 		set.section = b.section;

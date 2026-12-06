@@ -70,6 +70,12 @@ export const lines = sqliteTable(
 		carry: text().notNull().default('label'),
 		note: text(),
 		sortOrder: integer().notNull().default(0),
+		/**
+		 * A standing order's category (6.12.2026, the spec «Банковские постоянные платежи»): linked once, handed on to
+		 * the months after; at the month's closing its sum becomes the category's fact. `noLink` — not to be asked.
+		 */
+		categoryId: integer(),
+		noLink: integer({ mode: 'boolean' }).notNull().default(false),
 		createdAt: now(),
 		updatedAt: now()
 	},
@@ -162,6 +168,9 @@ export const monthStates = sqliteTable('month_states', {
 	approvedAt: text(),
 	closedAt: text(),
 	note: text(),
+	/** where the month's closing stopped (0 — not begun) and what was answered in it (JSON, lib/closing.ts) */
+	closeStep: integer().notNull().default(0),
+	closeData: text(),
 	updatedAt: now()
 });
 
@@ -204,6 +213,8 @@ export const expenses = sqliteTable(
 		source: text().notNull().default('manual'),
 		/** the import that wrote it: undoing the import takes it away */
 		importId: integer(),
+		/** the balance's standing order it confirms at the month's closing */
+		lineId: integer(),
 		/** a foreign charge: its sum in hundredths of `currency`, and the rate it was counted at */
 		origAmount: integer(),
 		currency: text(),

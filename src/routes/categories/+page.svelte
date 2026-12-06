@@ -1113,7 +1113,7 @@
 		</section>
 	{/if}
 	{#if data.categories.length && !tplMode}
-		<MonthCard month={data.month} state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
+		<MonthCard month={data.month} categories={data.categories} people={sheetPeople} onChanged={() => load()} state={data.state} {review} {planOpen} prev={data.prevNote} {unsorted} settleRest={ui.view === 'all' && settlement && anyShared ? settlement.rest : null} journal={{ n: shownExpenses.length, sum: shownExpenses.reduce((n, e) => n + e.amount, 0) }} ended={monthEnded} onAct={(action, extra) => act({ action, ...extra })} onPlanOpen={(v) => (planOpen = v)} onFilter={showState} />
 	{/if}
 	{#if data.categories.length}
 		{#if dueLeft.length && !planLocked && !tplMode}
@@ -1157,7 +1157,7 @@
 	{#if ui.view === 'all' && settlement && anyShared && !tplMode}
 		{@const st = settlement}
 		{@const [a, b] = data.people}
-		<section class="card" use:foldable={'cat:settle'}>
+		<section class="card" id="settle" use:foldable={'cat:settle'}>
 			<h2><Users size={18} /> {t('shared.title')} <HelpIcon topic="shared.settle" /></h2>
 				<dl class="sum">
 					<div><dt>{t('shared.total')}</dt><dd class="num">{fmt(st.total, i18n.locale)}</dd></div>

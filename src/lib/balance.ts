@@ -27,6 +27,9 @@ export interface Line {
 	carry: Carry;
 	note: string | null;
 	sortOrder: number;
+	/** a standing order's category: its sum becomes that category's fact at the closing; `noLink` — never asked */
+	categoryId: number | null;
+	noLink: boolean;
 }
 
 export interface Row {
