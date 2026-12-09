@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categorySums, cleanScenario, cutPlans, factorOf, payments, simItems, simulate, sourceOf, topParts } from './sim.js';
+import { categorySums, cleanScenario, cutPlans, factorOf, GAP, gapItems, payments, simItems, simulate, sourceOf, topParts } from './sim.js';
 
 describe('the simulator', () => {
 	const rows = [
@@ -91,3 +91,29 @@ describe('the simulator', () => {
 		expect(payments(items, cards, [ME, HER], factorOf({ out: [], cut: { [FOOD]: 50 } })).paid).toBe(1100000 - 480000);
 	});
 });
+
+describe('the cards as their statements charge them', () => {
+	const it0 = (id: number, source: string, amount: number, personId = 1) => ({ id, categoryId: 10, personId, source, amount, date: '2026-01-05', note: null, parts: [] });
+	it('a card whose records fall short of its bill gets the difference as «not yet sorted»; one that matches — nothing', () => {
+		const items = [it0(1, 'card:1111', 40000), it0(2, 'card:1111', 10000), it0(3, 'card:2222', 30000, 2), it0(4, 'bank', 5000)];
+		const gaps = gapItems(items, [
+			{ card: '1111', personId: 1, bill: 54130 },
+			{ card: '2222', personId: 2, bill: 30000 },
+			{ card: '3333', personId: 2, bill: 7000 }
+		]);
+		expect(gaps).toEqual([
+			{ id: null, categoryId: GAP, personId: 1, source: 'card:1111', amount: 4130, date: null, note: null, parts: [] },
+			{ id: null, categoryId: GAP, personId: 2, source: 'card:3333', amount: 7000, date: null, note: null, parts: [] }
+		]);
+		// taken with the records, each card's sum is its bill, and the transfers follow it
+		const all = [...items, ...gaps];
+		const on = (s: string) => s.startsWith('card:');
+		const sums = categorySums(all, { mode: 'paid', on, people: new Set([1, 2]) });
+		expect((sums.get(10) ?? 0) + (sums.get(GAP) ?? 0)).toBe(54130 + 30000 + 7000);
+		expect(payments(all, on, [1, 2]).people.map((p) => p.transfer)).toEqual([54130, 37000]);
+	});
+	it('records above the bill (a record of another statement, an edit) give a negative difference', () => {
+		expect(gapItems([it0(1, 'card:1111', 60000)], [{ card: '1111', personId: 1, bill: 55000 }])[0].amount).toBe(-5000);
+	});
+});
+

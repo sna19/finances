@@ -19,7 +19,8 @@
 	import { addMonths, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { assignParts } from '#lib/shared.js';
-	import { CUTS, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, payments, simItems, simulate, topParts, type Scenario } from '#lib/sim.js';
+	import { CUTS, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, GAP, gapItems, payments, simItems, simulate, topParts, type Scenario } from '#lib/sim.js';
+	import type { BillGap } from '#lib/statements.js';
 	import type { Category, Cell } from '#lib/frame.js';
 	import type { Expense } from '#lib/month.js';
 	import { i18n, monthName, t } from '#lib/i18n.svelte.js';
@@ -48,7 +49,9 @@
 		ui.month = m;
 		problem = null;
 		try {
-			data = await api(`/api/frame?m=${m}`);
+			const [d, b] = await Promise.all([api(`/api/frame?m=${m}`), api(`/api/bills?m=${m}`).catch(() => [])]);
+			data = d;
+			bills = b;
 			sc = readScenario(m);
 		} catch (e) {
 			problem = (e as Error).message;
@@ -58,6 +61,7 @@
 		load();
 		try {
 			if (localStorage.getItem(MODE) === 'whom') mode = 'whom';
+			if (localStorage.getItem(CARDS) === 'records') cardMode = 'records';
 			const o = JSON.parse(localStorage.getItem(OFF) ?? '[]');
 			if (Array.isArray(o)) off = o.filter((x): x is string => typeof x === 'string');
 		} catch {
@@ -113,9 +117,30 @@
 	const cells = $derived(data ? (mode === 'whom' ? assignParts(data.cells, data.expenses).cells : data.cells) : []);
 	const leaves = $derived((data?.categories ?? []).filter((c) => !c.isGroup));
 
+	// ── the cards: as their statements charge them, or as the month's records add up ─────────────────────────────
+	/** each card's bill in the month's statements, and why its records differ */
+	let bills = $state<BillGap[]>([]);
+	const CARDS = 'finances-sim-cards';
+	/** «по выписке» (the real sums, the owner 9.12.2026) or «по записям» (only what is sorted into categories) */
+	let cardMode = $state<'bill' | 'records'>('bill');
+	function setCardMode(m: 'bill' | 'records') {
+		cardMode = m;
+		try {
+			localStorage.setItem(CARDS, m);
+		} catch {
+			/* a private window */
+		}
+	}
+	let gapOpen = $state(false);
+
 	// ── where the money came from: a card, the bank, cash, typed by hand — some may be taken alone ───────────────────
 	/** the record by record month: each knows its source and its parts for someone else */
-	const items = $derived(data ? simItems(data.cells, data.expenses) : []);
+	const records = $derived(data ? simItems(data.cells, data.expenses) : []);
+	/** by the statements: each card's difference from its bill — not yet in a category — goes in too */
+	const gaps = $derived(cardMode === 'bill' ? gapItems(records, bills) : []);
+	const items = $derived([...records, ...gaps]);
+	/** the differences of the cards taken: what the sums hold beyond the categories */
+	const gapTaken = $derived(gaps.filter((g) => on(g.source) && shownIds.has(g.personId)).reduce((n, g) => n + g.amount, 0));
 	const OFF = 'finances-sim-off';
 	/** the sources left out — kept for every month: the cards charged to the common account stay chosen */
 	let off = $state<string[]>([]);
@@ -138,6 +163,7 @@
 			s.amount += it.amount;
 			s.payers.set(it.personId, (s.payers.get(it.personId) ?? 0) + it.amount);
 			if (it.id !== null && !s.name) s.name = data?.expenses.find((e) => e.id === it.id)?.cardName ?? null;
+			if (!s.name && it.source.startsWith('card:')) s.name = bills.find((b) => `card:${b.card}` === it.source)?.name ?? null;
 			by.set(it.source, s);
 		}
 		return [...by.values()]
@@ -153,10 +179,10 @@
 	const takenNames = $derived(sources.filter((s) => on(s.key)).map(srcLabel).join(', '));
 
 	const sums = $derived(categorySums(items, { mode, on, people: shownIds }));
-	const rows = $derived(leaves.map((c) => ({ id: c.id, groupId: c.parentId, amount: sums.get(c.id) ?? 0 })).filter((r) => r.amount !== 0));
+	const rows = $derived([...leaves.map((c) => ({ id: c.id, groupId: c.parentId, amount: sums.get(c.id) ?? 0 })), { id: GAP, groupId: GAP, amount: sums.get(GAP) ?? 0 }].filter((r) => r.amount !== 0));
 	const res = $derived(simulate(rows, sc));
 	const afterOf = (id: number) => res.rows.find((r) => r.id === id)?.after ?? 0;
-	const name = (id: number | null) => (id === null || id === 0 ? t('sum.loose') : (data?.categories.find((c) => c.id === id)?.name ?? ''));
+	const name = (id: number | null) => (id === null || id === 0 ? t('sum.loose') : id === GAP ? t('sim.gap') : (data?.categories.find((c) => c.id === id)?.name ?? ''));
 	/** income without what the other passed; as paid, what was passed between the two moves it from one to the other */
 	const income = $derived(shown.reduce((n, p) => {
 		const m = data?.money.find((x) => x.personId === p.id);
@@ -332,6 +358,16 @@
 			{#if !none && sources.length > 2}<button class="chip all" onclick={() => setOff(sources.map((x) => x.key))}>{t('sim.src.clear')}</button>{/if}
 		</div>
 	{/if}
+	{#if bills.length}
+		<!-- the owner 9.12.2026: «мне очень очень важно, чтобы реальные цифры были в симуляторе» -->
+		<div class="srcs" role="group" aria-label={t('sim.cards')}>
+			<span class="slab">{t('sim.cards')} <HelpIcon topic="sim.bills" /></span>
+			<div class="seg2 inline" role="radiogroup" aria-label={t('sim.cards')}>
+				<button role="radio" aria-checked={cardMode === 'bill'} class:on={cardMode === 'bill'} onclick={() => setCardMode('bill')}>{t('sim.cards.bill')}</button>
+				<button role="radio" aria-checked={cardMode === 'records'} class:on={cardMode === 'records'} onclick={() => setCardMode('records')}>{t('sim.cards.records')}</button>
+			</div>
+		</div>
+	{/if}
 
 	<section class="card hero" aria-label={t('sim.scenario')}>
 		<div class="seg2" role="radiogroup" aria-label={t('bal.by')}>
@@ -341,6 +377,11 @@
 		<p class="cap">{t('sim.scenario')}{#if filtered && !none} · <bdi>{takenNames}</bdi>{/if}</p>
 		<p class="big"><Money value={res.after} cents="none" /></p>
 		{#if less}<p class="was">{t('sim.was')} <Money value={res.before} cents="none" /> · <b class="up num">−<Money value={less} cents="none" /> ({pctOf(less, res.before)}%)</b></p>{/if}
+		{#if gapTaken}
+			<p class="was gap">{t('sim.gap.line')}: <b class="num"><Money value={gapTaken} cents="none" /></b> · <button class="link" onclick={() => (gapOpen = true)}>{t('sim.gap.why')}</button></p>
+		{:else if cardMode === 'bill' && bills.length}
+			<p class="was gap"><button class="link" onclick={() => (gapOpen = true)}>{t('sim.gap.same')}</button></p>
+		{/if}
 		{#if none}
 			<p class="muted">{t('sim.src.none')}</p>
 		{:else if filtered && two}
@@ -497,6 +538,40 @@
 			</ul>
 		</section>
 	{/if}
+{/if}
+
+{#if gapOpen}
+	<Sheet title={t('sim.gap.title')} sub={monthName(ui.month)} onClose={() => (gapOpen = false)}>
+		<p class="muted">{t('sim.gap.hint')}</p>
+		{#each bills as b (b.card)}
+			{@const recs = records.filter((it) => it.source === `card:${b.card}`).reduce((n, it) => n + it.amount, 0)}
+			<section class="gcard">
+				<h3><span class="dot" style:--c={tint(b.personId)}></span><CreditCard size={14} /> <bdi>{`••${b.card}${b.name && !b.name.includes(b.card) ? ` ${b.name}` : ''}`}</bdi></h3>
+				<dl class="gsum">
+					<div><dt>{t('sim.cards.bill')}</dt><dd><Money value={b.bill} /></dd></div>
+					<div><dt>{t('sim.gap.records')}</dt><dd><Money value={recs} /></dd></div>
+					<div><dt>{t('bills.diff')}</dt><dd class:off={b.bill !== recs}><Money value={b.bill - recs} sign /></dd></div>
+				</dl>
+				{#if b.lines.length}
+					<ul class="glines">
+						{#each b.lines as l, i (i)}
+							<li>
+								<span class="fw">
+									<bdi class="bidi">{l.merchant ?? t(`gap.${l.why}`)}</bdi>
+									<small>{#if l.date}{l.date.slice(8)}.{l.date.slice(5, 7)} · {/if}{t(`gap.${l.why}`)}{#if l.month} {monthName(l.month)}{/if}</small>
+								</span>
+								<span class="n"><Money value={l.amount} sign /></span>
+							</li>
+						{/each}
+						{#if b.lines.reduce((n, l) => n + l.amount, 0) !== b.bill - recs}
+							<li><span class="fw"><bdi>{t('gap.rest')}</bdi></span><span class="n"><Money value={b.bill - recs - b.lines.reduce((n, l) => n + l.amount, 0)} sign /></span></li>
+						{/if}
+					</ul>
+				{/if}
+			</section>
+		{/each}
+		<p><a href="/statements">{t('sim.gap.fix')}</a></p>
+	</Sheet>
 {/if}
 
 {#if planning}
@@ -729,9 +804,67 @@
 		margin: 0 0 12px;
 	}
 	.slab {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
 		white-space: nowrap;
 		font-size: 13px;
 		color: var(--muted);
+	}
+	.seg2.inline {
+		margin-inline-start: 0;
+	}
+	.gap {
+		margin-top: 2px;
+	}
+	.link {
+		min-height: 32px;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--link);
+		font: inherit;
+		cursor: pointer;
+	}
+	.gcard {
+		margin-top: 14px;
+	}
+	.gcard h3 {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0 0 6px;
+		font-size: 15px;
+	}
+	.gsum {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 6px;
+		margin: 0 0 6px;
+	}
+	.gsum dt {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.gsum dd {
+		margin: 0;
+		font-weight: 600;
+	}
+	.gsum dd.off {
+		color: var(--down);
+	}
+	.glines {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.glines li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		min-height: 44px;
+		border-top: 1px solid var(--line);
 	}
 	.chip {
 		display: inline-flex;

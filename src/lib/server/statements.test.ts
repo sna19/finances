@@ -5,7 +5,7 @@ import { addLine, editLine, InputError, listPeople, monthLines, saveAccount, set
 import { saveCategory } from './frame.js';
 import { listExpenses, moveExpenses, saveExpense } from './expenses.js';
 import { closeMonth } from './months.js';
-import { addFile, cardBills, decide, decideMany, preview, remap, setCard, setRow, takeBills, undo, write, type Fetch } from './statements.js';
+import { addFile, billGaps, cardBills, decide, decideMany, preview, remap, setCard, setRow, takeBills, undo, write, type Fetch } from './statements.js';
 
 /** the Bank of Israel, as the tests have it: a dollar is 3.70 on every working day of November and December */
 const boi: Fetch = async () => {
@@ -144,6 +144,31 @@ describe('the month\'s statements', () => {
 		db.prepare('update lines set account_id = ? where id = ?').run(bill.accountId, second.id);
 		editLine(db, cards()[0].id, { expr: '100' });
 		expect(takeBills(db, '2026-11')).toBe(0);
+	});
+
+	it('a card\'s bill against the records of the month: every line of the difference with its reason', async () => {
+		const { db, b, c } = setup();
+		setCard(db, { card: '2222', name: 'Карта Б', personId: b.id });
+		await addFile(db, '2026-11', 'b.xlsx', statementB('2222', '10/12/2026'), boi);
+		for (const key of ['רהיטי בדיה', 'מכולת השכונה', 'paypal · streamflix', 'העברה ב bit בנ · דני', 'סופר דוגמה', 'audible'])
+			decide(db, '2026-11', { key, categoryId: c.food, always: true });
+		decideMany(db, '2026-11', { skip: true, items: [{ key: 'cloudy', ids: preview(db, '2026-11').rows.filter((r) => r.merchant === 'CLOUDY').map((r) => r.id) }] });
+		write(db, '2026-11');
+		const recs = () => listExpenses(db, '2026-11').filter((e) => e.card === '2222').reduce((n, e) => n + e.amount, 0);
+		const sum = (g: { lines: { amount: number }[] }) => g.lines.reduce((n, l) => n + l.amount, 0);
+		let [g] = billGaps(db, '2026-11');
+		expect(g).toMatchObject({ card: '2222', personId: b.id, name: 'Карта Б', bill: preview(db, '2026-11').cards[0].total });
+		expect(g.lines.map((l) => l.why)).toContain('skipped');
+		expect(g.bill - recs()).toBe(sum(g));
+		// a record moved to another month and one edited: both explained, the sum still holds
+		const [one, two] = listExpenses(db, '2026-11').filter((e) => e.card === '2222');
+		db.prepare('update expenses set month = ? where id = ?').run('2026-12', one.id);
+		db.prepare('update expenses set amount = amount + 500 where id = ?').run(two.id);
+		[g] = billGaps(db, '2026-11');
+		expect(g.lines.find((l) => l.why === 'moved')).toMatchObject({ month: '2026-12', amount: one.amount });
+		expect(g.lines.find((l) => l.why === 'edited')).toMatchObject({ amount: -500 });
+		expect(g.bill - recs()).toBe(sum(g));
+		expect(billGaps(db, 'bad')).toEqual([]);
 	});
 
 	it('several merchants at once: one category, a rule for each; an «ask always» one — for these lines only; or all skipped', async () => {

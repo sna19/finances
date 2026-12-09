@@ -226,3 +226,23 @@ export function payments(items: SimItem[], on: (source: string) => boolean, peop
 
 /** the scenario as a share of each category: left out — nothing, cut — what is left of it */
 export const factorOf = (sc: Scenario) => (id: number) => (sc.out.includes(id) ? 0 : (100 - (sc.cut[id] ?? 0)) / 100);
+
+// ── the cards as their statements charge them (the owner 9.12.2026) ───────────────────────────────────────────────
+/*
+ * «Реально по двум картам семейного счёта — … Но в симуляторе это не те цифры… мне очень важно, чтобы реальные цифры
+ * были в симуляторе». The records of a card may not add up to its bill: a line skipped, moved to another month, not yet
+ * written, a record edited. Taken «по выписке», each card counts as its bill: what the records do not have goes in as
+ * one more «category» — not yet sorted — so the sums and the transfers are the real ones.
+ */
+
+/** the «category» of what a card's bill has and the month's records of it do not */
+export const GAP = -1;
+
+/** an item for each card whose bill differs from its records: the difference, charged to the card's owner */
+export function gapItems(items: SimItem[], bills: { card: string; personId: number; bill: number }[]): SimItem[] {
+	return bills.flatMap((b) => {
+		const recs = items.filter((it) => it.source === `card:${b.card}`).reduce((n, it) => n + it.amount, 0);
+		const gap = b.bill - recs;
+		return gap ? [{ id: null, categoryId: GAP, personId: b.personId, source: `card:${b.card}`, amount: gap, date: null, note: null, parts: [] }] : [];
+	});
+}

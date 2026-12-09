@@ -113,6 +113,29 @@ export interface CardSum {
 /** what a card charges in the month: the statement's own total when it says one, else its lines' sum */
 export const billOf = (c: Pick<CardSum, 'total' | 'sum'>) => c.total ?? c.sum;
 
+/**
+ * Why a card's bill is not what the month's records of the card add up to (the owner 9.12.2026: «реальные цифры по
+ * двум картам семейного счёта… в симуляторе это не те цифры»): each statement line not in the month as it is, and each
+ * record of the month the statement does not have. The lines add up to the bill less the records.
+ */
+export type GapWhy = 'skipped' | 'other' | 'open' | 'known' | 'moved' | 'gone' | 'edited' | 'in' | 'total';
+export interface GapLine {
+	why: GapWhy;
+	date: string | null;
+	merchant: string | null;
+	/** agorot: + the bill has it, the records do not; − the other way round */
+	amount: number;
+	/** the month it went to, or came from */
+	month?: string;
+}
+export interface BillGap {
+	card: string;
+	personId: number;
+	name: string | null;
+	bill: number;
+	lines: GapLine[];
+}
+
 export interface Preview {
 	month: string;
 	period: { from: string; to: string };

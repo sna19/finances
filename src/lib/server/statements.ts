@@ -5,7 +5,7 @@ import { fingerprints, merchantKey, partKey, repeatKey } from '../import/keys.js
 import { matchRule, type Rule } from '../import/rules.js';
 import { boiUrl, parseBoi, rateOn } from '../import/rates.js';
 import { addMonths, budgetMonth, isMonth, periodOf } from '../money.js';
-import { billOf, OPEN_PARTS, THRESHOLDS, type CardSum, type Conflict, type FileInfo, type Future, type Part, type Preview, type Row, type Thresholds } from '../statements.js';
+import { billOf, OPEN_PARTS, THRESHOLDS, type BillGap, type CardSum, type GapLine, type Conflict, type FileInfo, type Future, type Part, type Preview, type Row, type Thresholds } from '../statements.js';
 import { addLine, editLine, getPeriod, InputError, listPeople } from './budget.js';
 import { listCategories } from './frame.js';
 import { refact, saveExpense } from './expenses.js';
@@ -646,6 +646,44 @@ export function cardBills(db: Database.Database, month: string): { accountId: nu
 	return preview(db, month)
 		.cards.filter((c) => c.accountId !== null && c.personId !== null && c.card !== null)
 		.map((c) => ({ accountId: c.accountId!, personId: c.personId!, card: c.card!, amount: billOf(c) }));
+}
+
+/**
+ * Each card's bill and why the month's records of it differ (see `BillGap`): the simulator counts the cards as their
+ * statements charge them, and shows the difference — what is not yet in the month's categories — line by line.
+ */
+export function billGaps(db: Database.Database, month: string): BillGap[] {
+	if (!isMonth(month)) return [];
+	const imp = importOf(db, month);
+	if (!imp) return [];
+	const p = preview(db, month);
+	const exp = db.prepare('select month, amount from expenses where id = ?');
+	const moved = db.prepare(
+		`select e.amount, e.date, ir.merchant, i.month from expenses e join import_rows ir on ir.expense_id = e.id join imports i on i.id = ir.import_id
+		 where e.month = ? and ir.card = ? and ir.import_id != ?`
+	);
+	const out: BillGap[] = [];
+	for (const c of p.cards) {
+		if (c.card === null || c.personId === null || c.accountId === null) continue;
+		const lines: GapLine[] = [];
+		const add = (why: GapLine['why'], amount: number, r: { date: string | null; merchant: string | null }, m?: string) => amount && lines.push({ why, amount, date: r.date, merchant: r.merchant, ...(m ? { month: m } : {}) });
+		for (const r of p.rows) {
+			if (r.card !== c.card || r.amount === null || r.where === 'zero') continue;
+			if (r.where === 'written') {
+				const e = exp.get(r.expenseId) as { month: string; amount: number } | undefined;
+				if (!e) add('gone', r.amount, r);
+				else if (e.month !== month) add('moved', r.amount, r, e.month);
+				else if (e.amount !== r.amount) add('edited', r.amount - e.amount, r);
+			} else if (r.where === 'skipped') add('skipped', r.amount, r);
+			else if (r.where === 'known') add('known', r.amount, r);
+			else if (r.where === 'other') add('other', r.amount, r, r.month);
+			else add('open', r.amount, r);
+		}
+		if (c.total !== null && c.total !== c.sum) add('total', c.total - c.sum, { date: null, merchant: null });
+		for (const e of moved.all(month, c.card, imp.id) as { amount: number; date: string; merchant: string; month: string }[]) add('in', -e.amount, e, e.month);
+		out.push({ card: c.card, personId: c.personId, name: c.name, bill: billOf(c), lines: lines.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)) });
+	}
+	return out;
 }
 
 /**
