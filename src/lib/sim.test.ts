@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categorySums, cleanScenario, cutPlans, factorOf, GAP, gapItems, itemShare, PLAN, payments, planItems, simItems, simulate, sourceOf, topParts } from './sim.js';
+import { categorySums, withoutParts, cleanScenario, cutPlans, factorOf, GAP, gapItems, itemShare, PLAN, payments, planItems, simItems, simulate, sourceOf, topParts } from './sim.js';
 
 describe('the simulator', () => {
 	const rows = [
@@ -19,8 +19,8 @@ describe('the simulator', () => {
 		expect(simulate(rows, { out: [], cut: {}, drop: [] })).toMatchObject({ before: 640000, after: 640000, changes: [] });
 	});
 	it('a kept scenario is made safe', () => {
-		expect(cleanScenario({ out: [1, 1, 'x', 2.5], cut: { 3: 25, 4: 0, 5: 300, x: 10 }, drop: ['e1', 'e1', 3] })).toEqual({ out: [1], cut: { 3: 25 }, drop: ['e1'] });
-		expect(cleanScenario(null)).toEqual({ out: [], cut: {}, drop: [] });
+		expect(cleanScenario({ out: [1, 1, 'x', 2.5], cut: { 3: 25, 4: 0, 5: 300, x: 10 }, drop: ['e1', 'e1', 3], noPart: ['e1#0', 'e1#0', 7], noIncome: [4, 4, 'x', 1.5] })).toEqual({ out: [1], cut: { 3: 25 }, drop: ['e1'], noPart: ['e1#0'], noIncome: [4] });
+		expect(cleanScenario(null)).toEqual({ out: [], cut: {}, drop: [], noPart: [], noIncome: [] });
 	});
 	it('single expenses left out: a category cut is a share of what is left of it', () => {
 		const r = simulate([{ id: 1, groupId: null, amount: 100000, kept: 60000 }, { id: 2, groupId: null, amount: 50000, kept: 10000 }], { out: [2], cut: { 1: 50 }, drop: ['e9'] });
@@ -105,6 +105,27 @@ describe('the simulator', () => {
 		expect(without.people.map((x) => x.transfer)).toEqual([600000 + 10000 - 50000, 500000 - 10000]);
 		// food cut by half: the cards' charges are less
 		expect(payments(items, cards, [ME, HER], factorOf({ out: [], cut: { [FOOD]: 50 } })).paid).toBe(1100000 - 480000);
+	});
+
+	it('a part between the two switched off: the expense stays whole on the payer, the transfers and categories move', () => {
+		const items = simItems(cells, expenses);
+		const p = payments(items, cards, [ME, HER]);
+		const tax = p.flows.find((f) => f.id === 5)!;
+		expect(tax.key).toBe('e5#0');
+		const off = withoutParts(items, new Set([tax.key]));
+		expect(withoutParts(items, new Set())).toBe(items);
+		const q = payments(off, cards, [ME, HER]);
+		// without the tax's half I transfer 150000 less, she — 150000 more; the sum to the account does not change
+		expect(q.people.map((x) => x.transfer)).toEqual([p.people[0].transfer - 150000, p.people[1].transfer + 150000]);
+		expect(q.transfer).toBe(p.transfer);
+		expect(q.flows.map((f) => f.id)).toEqual([4, 2]);
+		// by whom: the tax is hers whole
+		const whom = (x: typeof items) => Object.fromEntries(categorySums(x, { mode: 'whom', on: () => true, people: new Set([ME]) }));
+		expect(whom(off)[TAX]).toBeUndefined();
+		expect(whom(items)[TAX]).toBe(150000);
+		// all off: each transfers only their own cards, less what is already on the account
+		const none = payments(withoutParts(items, new Set(p.flows.map((f) => f.key))), cards, [ME, HER]);
+		expect(none.people.map((x) => x.transfer)).toEqual([600000, 500000]);
 	});
 
 	it('the parts of other sources go into their categories: one person\'s categories add up to what they transfer', () => {

@@ -13,10 +13,17 @@ export interface Scenario {
 	cut: Record<number, number>;
 	/** single expenses left out, by their keys (`SimItem.key`; the owner 10.12.2026: «играться с цифрами на уровне расходов») */
 	drop: string[];
+	/**
+	 * the parts «за кого» between the two switched off, by their keys (`partKey`; the owner 10.12.2026: «раздел переводы —
+	 * то, что переводим мы друг другу, с галочкой включения-выключения»): such an expense stays whole on the one who paid
+	 */
+	noPart: string[];
+	/** the balance's income lines left out of the income, by their ids («детальный список из баланса доходов… включать-выключать») */
+	noIncome: number[];
 }
 export const CUTS = [0, 10, 25, 50] as const;
-export const emptyScenario = (): Scenario => ({ out: [], cut: {}, drop: [] });
-export const isEmptyScenario = (sc: Scenario) => !sc.out.length && !Object.keys(sc.cut).length && !sc.drop.length;
+export const emptyScenario = (): Scenario => ({ out: [], cut: {}, drop: [], noPart: [], noIncome: [] });
+export const isEmptyScenario = (sc: Scenario) => !sc.out.length && !Object.keys(sc.cut).length && !sc.drop.length && !sc.noPart.length && !sc.noIncome.length;
 
 /** a scenario as kept, made safe: known shapes only, cuts between 1 and 100 */
 export function cleanScenario(raw: unknown): Scenario {
@@ -25,8 +32,9 @@ export function cleanScenario(raw: unknown): Scenario {
 	const cut: Record<number, number> = {};
 	if (r.cut && typeof r.cut === 'object')
 		for (const [k, v] of Object.entries(r.cut as Record<string, unknown>)) if (Number.isInteger(Number(k)) && typeof v === 'number' && v > 0 && v <= 100) cut[Number(k)] = Math.round(v);
-	const drop = Array.isArray(r.drop) ? [...new Set(r.drop.filter((x): x is string => typeof x === 'string' && x.length < 40))] : [];
-	return { out, cut, drop };
+	const keys = (x: unknown) => (Array.isArray(x) ? [...new Set(x.filter((k): k is string => typeof k === 'string' && k.length < 40))] : []);
+	const noIncome = Array.isArray(r.noIncome) ? [...new Set(r.noIncome.filter((x): x is number => Number.isInteger(x)))] : [];
+	return { out, cut, drop: keys(r.drop), noPart: keys(r.noPart), noIncome };
 }
 
 export interface SimRow {
@@ -53,7 +61,7 @@ export interface SimResult {
 	changes: SimChange[];
 }
 
-export function simulate(rows: SimRow[], sc: Scenario): SimResult {
+export function simulate(rows: SimRow[], sc: Pick<Scenario, 'out' | 'cut' | 'drop'>): SimResult {
 	const out = new Set(sc.out);
 	const res = rows.map((r) => {
 		const pct = out.has(r.id) ? 100 : (sc.cut[r.id] ?? 0);
@@ -87,7 +95,7 @@ export function topParts<K>(parts: { key: K; amount: number }[], max = 6): { key
  * The cuts made a plan for the next month: each person's sum of the category this month less its share, rounded to
  * ten shekels. A category left out is not a plan of zero — it is only out of the picture — so it gives nothing.
  */
-export function cutPlans(cells: { categoryId: number; personId: number; fact: number | null }[], sc: Scenario, people: number[]): { categoryId: number; personId: number; from: number; plan: number }[] {
+export function cutPlans(cells: { categoryId: number; personId: number; fact: number | null }[], sc: Pick<Scenario, 'out' | 'cut' | 'drop'>, people: number[]): { categoryId: number; personId: number; from: number; plan: number }[] {
 	const out = new Set(sc.out);
 	const res: { categoryId: number; personId: number; from: number; plan: number }[] = [];
 	for (const [k, pct] of Object.entries(sc.cut)) {
@@ -184,8 +192,19 @@ export function categorySums(items: SimItem[], o: { mode: 'paid' | 'whom'; on: (
 	return out;
 }
 
+/** a part's own key in a scenario: its item's key and its place among the item's parts */
+export const partKey = (it: Pick<SimItem, 'key'>, i: number) => `${it.key}#${i}`;
+
+/** the items with the parts switched off taken away: each such expense is the payer's whole */
+export function withoutParts(items: SimItem[], off: Set<string>): SimItem[] {
+	if (!off.size) return items;
+	return items.map((it) => (it.parts.some((_, i) => off.has(partKey(it, i))) ? { ...it, parts: it.parts.filter((_, i) => !off.has(partKey(it, i))) } : it));
+}
+
 /** a part between the two that moves the sums: who paid, for whom, how much (in the scenario) */
 export interface PayFlow {
+	/** the part's key (`partKey`) */
+	key: string;
 	id: number | null;
 	categoryId: number;
 	date: string | null;
@@ -236,7 +255,7 @@ export function payments(items: SimItem[], on: (source: string) => boolean, peop
 		const payer = by.get(it.personId);
 		if (inside && payer) payer.paid += Math.round(it.amount * f);
 		if (!inside && !outside) continue;
-		for (const p of it.parts) {
+		for (const [i, p] of it.parts.entries()) {
 			const to = p.forPersonId === null ? undefined : by.get(p.forPersonId);
 			if (!payer || !to || to === payer || (p.returned && !inside)) continue;
 			const a = Math.round(p.amount * f);
@@ -244,7 +263,7 @@ export function payments(items: SimItem[], on: (source: string) => boolean, peop
 			payer.whom -= a;
 			to.whom += a;
 			if (p.returned) to.already += a;
-			flows.push({ id: it.id, categoryId: it.categoryId, date: it.date, note: it.note, from: it.personId, to: to.personId, amount: a, inside, returned: p.returned });
+			flows.push({ key: partKey(it, i), id: it.id, categoryId: it.categoryId, date: it.date, note: it.note, from: it.personId, to: to.personId, amount: a, inside, returned: p.returned });
 		}
 	}
 	const list = [...by.values()].map((p) => ({ ...p, transfer: p.paid + p.whom - p.already - p.reserve }));

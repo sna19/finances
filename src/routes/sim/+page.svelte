@@ -27,7 +27,7 @@
 	import { addMonths, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { assignParts } from '#lib/shared.js';
-	import { CUTS, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, GAP, gapItems, isEmptyScenario, itemShare, payments, planItems, sameView, SIM_DATA, simItems, simulate, topParts, type Scenario, type SimData, type SimItem, type SimView } from '#lib/sim.js';
+	import { CUTS, withoutParts, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, GAP, gapItems, isEmptyScenario, itemShare, payments, planItems, sameView, SIM_DATA, simItems, simulate, topParts, type Scenario, type SimData, type SimItem, type SimView } from '#lib/sim.js';
 	import type { BillGap } from '#lib/statements.js';
 	import type { Category, Cell } from '#lib/frame.js';
 	import type { Expense } from '#lib/month.js';
@@ -48,6 +48,7 @@
 		cells: Cell[];
 		expenses: Expense[];
 		money: { personId: number; income: number; received: number; passed: number; covers?: { label: string; amount: number }[] }[];
+		incomes?: { id: number; personId: number; label: string; amount: number | null }[];
 	}
 	let data = $state<Frame | null>(null);
 	let problem = $state<string | null>(null);
@@ -116,6 +117,18 @@
 	}
 	/** a single expense left out of the month, or taken back */
 	const toggleDrop = (key: string) => save({ ...sc, drop: sc.drop.includes(key) ? sc.drop.filter((k) => k !== key) : [...sc.drop, key] });
+	/** parts «за кого» switched off or on, one or all (the owner 10.12.2026: «с галочкой включения-выключения… или все») */
+	function setParts(keys: string[], on: boolean) {
+		const s = new Set(sc.noPart);
+		for (const k of keys) on ? s.delete(k) : s.add(k);
+		save({ ...sc, noPart: [...s] });
+	}
+	/** income lines of the balance left out of the income, or taken back */
+	function setIncomes(ids: number[], on: boolean) {
+		const s = new Set(sc.noIncome);
+		for (const id of ids) on ? s.delete(id) : s.add(id);
+		save({ ...sc, noIncome: [...s] });
+	}
 
 	// ── the month's expenses: as paid, or by whom they were for ───────────────────────────────────────────────────
 	const MODE = 'finances-balance-mode';
@@ -172,6 +185,9 @@
 	/** the single expenses left out in the scenario, and what is kept */
 	const dropped = $derived(new Set(sc.drop));
 	const kept = $derived(items.filter((it) => !dropped.has(it.key)));
+	/** and the parts «за кого» switched off: such an expense stays whole on the one who paid */
+	const partsOff = $derived(new Set(sc.noPart));
+	const used = $derived(withoutParts(kept, partsOff));
 	/** the parts between the two of the sources not taken: in the transfers and, by whom, in the categories (the owner 10.12.2026) */
 	const OUTSIDE = 'finances-sim-outside';
 	let outside = $state(true);
@@ -184,7 +200,7 @@
 		}
 	}
 	const between = (it: SimItem) => it.parts.filter((p) => p.forPersonId !== null && p.forPersonId !== it.personId && !p.returned).reduce((n, p) => n + p.amount, 0);
-	const outsideParts = $derived(kept.filter((it) => !on(it.source)).reduce((n, it) => n + between(it), 0));
+	const outsideParts = $derived(used.filter((it) => !on(it.source)).reduce((n, it) => n + between(it), 0));
 	/** the differences of the cards taken: what the sums hold beyond the categories */
 	const gapTaken = $derived(gaps.filter((g) => on(g.source) && shownIds.has(g.personId)).reduce((n, g) => n + g.amount, 0));
 	const OFF = 'finances-sim-off';
@@ -226,7 +242,7 @@
 
 	const opts = $derived({ mode, on, people: shownIds, outside });
 	const sums = $derived(categorySums(items, opts));
-	const keptSums = $derived(categorySums(kept, opts));
+	const keptSums = $derived(categorySums(used, opts));
 	const rows = $derived(
 		[...leaves.map((c) => ({ id: c.id, groupId: c.parentId, amount: sums.get(c.id) ?? 0, kept: keptSums.get(c.id) ?? 0 })), { id: GAP, groupId: GAP, amount: sums.get(GAP) ?? 0, kept: keptSums.get(GAP) ?? 0 }].filter((r) => r.amount !== 0 || r.kept !== 0)
 	);
@@ -234,10 +250,17 @@
 	const afterOf = (id: number) => res.rows.find((r) => r.id === id)?.after ?? 0;
 	const name = (id: number | null) => (id === null || id === 0 ? t('sum.loose') : id === GAP ? t('sim.gap') : (data?.categories.find((c) => c.id === id)?.name ?? ''));
 	/** income without what the other passed; as paid, what was passed between the two moves it from one to the other */
-	const income = $derived(shown.reduce((n, p) => {
+	const incomeAll = $derived(shown.reduce((n, p) => {
 		const m = data?.money.find((x) => x.personId === p.id);
 		return n + (m ? (mode === 'paid' ? m.income - m.passed : m.income - m.received) : 0);
 	}, 0));
+	/** the balance's income lines of those shown, each to switch off (the owner 10.12.2026: «доходы — из баланса… включать-выключать») */
+	const incomeLines = $derived((data?.incomes ?? []).filter((l): l is typeof l & { amount: number } => !!l.amount && l.amount > 0 && shownIds.has(l.personId)));
+	const incomesOff = $derived(new Set(sc.noIncome));
+	const incomeOff = $derived(incomeLines.filter((l) => incomesOff.has(l.id)).reduce((n, l) => n + l.amount, 0));
+	/** as paid, what passed between the two moves the income too: not a line of the balance, so not switched */
+	const incomeMoved = $derived(incomeAll - incomeLines.reduce((n, l) => n + l.amount, 0));
+	const income = $derived(incomeAll - incomeOff);
 
 	/** the groups, the biggest first by the month as it was: their order and colours do not move with the switches */
 	const groups = $derived.by(() => {
@@ -288,7 +311,11 @@
 	/** already on the common account, as the balance marks it: each one transfers that much less */
 	const reserve = $derived(Object.fromEntries((data?.money ?? []).map((m) => [m.personId, (m.covers ?? []).reduce((n, c) => n + c.amount, 0)])));
 	const reserveLines = $derived((data?.money ?? []).flatMap((m) => (m.covers ?? []).map((c) => ({ ...c, personId: m.personId }))));
-	const pay = $derived(payments(kept, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve));
+	const pay = $derived(payments(used, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve));
+	/** every part between the two that the transfers settle now — the ones switched off too, to switch them back */
+	const flowsAll = $derived(payments(kept, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve).flows);
+	const flowsOn = $derived(flowsAll.filter((f) => !partsOff.has(f.key)));
+	const incomesOn = $derived(incomeLines.filter((l) => !incomesOff.has(l.id)));
 	const two = $derived((data?.people.length ?? 0) > 1 && !none);
 	const payTransfer = $derived(pay.people.reduce((n, p) => n + Math.max(0, p.transfer), 0));
 	/** one scale for every bar of the screen: the groups and the payers are read against each other */
@@ -535,12 +562,51 @@
 			</dl>
 		{:else}
 			<dl class="kpi">
-				<div><dt>{t('sum.income')}</dt><dd><Money value={income} cents="none" /></dd></div>
-				<div><dt>{t('bal.rest')} · {t('sim.asis')}</dt><dd class={income - res.before < 0 ? 'down' : 'up'}><Money value={income - res.before} cents="none" sign /></dd></div>
+				<div><dt>{t('sum.income')}</dt><dd>{#if incomeOff}<s class="muted"><Money value={incomeAll} cents="none" /></s> {/if}<Money value={income} cents="none" /></dd></div>
+				<div><dt>{t('bal.rest')} · {t('sim.asis')}</dt><dd class={incomeAll - res.before < 0 ? 'down' : 'up'}><Money value={incomeAll - res.before} cents="none" sign /></dd></div>
 				<div><dt>{t('bal.rest')} · {t('sim.scenario')}</dt><dd class={income - res.after < 0 ? 'down' : 'up'}><Money value={income - res.after} cents="none" sign /></dd></div>
 			</dl>
 		{/if}
 	</section>
+
+	{#if !none && !filtered && incomeLines.length}
+		<!-- the owner 10.12.2026: «расходы приходят из категорий, а доходы — из баланса. Я могу включать-выключать» -->
+		<section class="card" use:foldable={'sim:incomes'} aria-label={t('sim.incomes')}>
+			<h2>{t('sim.incomes')} <HelpIcon topic="sim.incomes" /></h2>
+			<p class="muted sub">{t('sim.incomes.hint')}</p>
+			<ul class="tlist">
+				{#if incomeLines.length > 1}
+					<li class="all">
+						<input type="checkbox" checked={incomesOn.length === incomeLines.length} indeterminate={incomesOn.length > 0 && incomesOn.length < incomeLines.length} aria-label="{t('sim.flows.all')}: {t('sim.incomes')}" onchange={(e) => setIncomes(incomeLines.map((l) => l.id), e.currentTarget.checked)} />
+						<span class="fw"><b>{t('sim.flows.all')}</b><small>{incomesOn.length} / {incomeLines.length}</small></span>
+						<span class="n"><Money value={incomesOn.reduce((n, l) => n + l.amount, 0)} cents="none" /></span>
+					</li>
+				{/if}
+				{#each incomeLines as l (l.id)}
+					{@const off = incomesOff.has(l.id)}
+					<li class:off>
+						<input type="checkbox" checked={!off} aria-label="{t('sim.include')}: {l.label || t('sum.income')}" onchange={(e) => setIncomes([l.id], e.currentTarget.checked)} />
+						<span class="fw">
+							<bdi class="bidi">{l.label || t('sum.income')}</bdi>
+							<small><span class="dot" style:--c={tint(l.personId)}></span>{person(l.personId)?.name}</small>
+						</span>
+						<span class="n">{#if off}<s><Money value={l.amount} cents="none" /></s>{:else}<Money value={l.amount} cents="none" />{/if}</span>
+					</li>
+				{/each}
+				{#if incomeMoved}
+					<li class="fixed">
+						<span class="fw"><bdi>{t('sim.incomes.moved')}</bdi></span>
+						<span class="n"><Money value={incomeMoved} cents="none" sign /></span>
+					</li>
+				{/if}
+				<li class="tot">
+					<span class="fw"><b>{t('sim.incomes.total')}</b></span>
+					<span class="n"><b><Money value={income} cents="none" /></b></span>
+				</li>
+			</ul>
+			<p class="muted small"><a href="/?m={ui.month}">{t('balance.title')}</a></p>
+		</section>
+	{/if}
 
 	{#if !rows.length}
 		{#if !none}<p class="note">{t('sum.empty')}</p>{/if}
@@ -607,33 +673,58 @@
 				{#each pay.people.filter((p) => p.transfer < 0) as p (p.personId)}
 					<p class="note small">{person(p.personId)?.name}: {t('sim.pay.back')} <b class="num"><Money value={-p.transfer} cents="none" /></b></p>
 				{/each}
-				{#if !pay.flows.length}
+				{#if !flowsAll.length}
 					<p class="muted">{t('sim.pay.noparts')}</p>
-				{:else}
-					<details class="flows">
-						<summary>{t('sim.pay.why')} · {pay.flows.length}</summary>
-						<ul>
-							{#each pay.flows as f, i (i)}
-								<li>
-									<span class="fw">
-										<bdi class="bidi">{f.note || name(f.categoryId)}</bdi>
-										<small>{#if f.date}{f.date.slice(8)}.{f.date.slice(5, 7)} · {/if}<span class="dot" style:--c={tint(f.from)}></span>{person(f.from)?.name} <ArrowRight size={12} class="arr" /> <span class="dot" style:--c={tint(f.to)}></span>{person(f.to)?.name}{f.returned ? ` · ${t('sim.pay.already')}` : ''}{filtered && !f.inside ? ` · ${t('sim.pay.outside')}` : ''}</small>
-									</span>
-									<span class="n"><Money value={f.amount} cents="none" /></span>
-								</li>
-							{/each}
-						</ul>
-					</details>
 				{/if}
+			</section>
+		{/if}
+
+		{#if two && flowsAll.length}
+			<!-- the owner 10.12.2026: «раздел переводы — то, что переводим мы друг другу, с галочкой включения-выключения. Или включить-отключить все» -->
+			<section class="card" use:foldable={'sim:flows'} aria-label={t('sim.flows')}>
+				<h2>{t('sim.flows')} <HelpIcon topic="sim.flows" /></h2>
+				<p class="muted sub">{t('sim.flows.hint')}</p>
+				<ul class="tlist">
+					<li class="all">
+						<input type="checkbox" checked={flowsOn.length === flowsAll.length} indeterminate={flowsOn.length > 0 && flowsOn.length < flowsAll.length} aria-label="{t('sim.flows.all')}: {t('sim.flows')}" onchange={(e) => setParts(flowsAll.map((f) => f.key), e.currentTarget.checked)} />
+						<span class="fw"><b>{t('sim.flows.all')}</b><small>{flowsOn.length} / {flowsAll.length}</small></span>
+						<span class="n"><Money value={flowsOn.reduce((n, f) => n + f.amount, 0)} cents="none" /></span>
+					</li>
+					{#each flowsAll as f (f.key)}
+						{@const off = partsOff.has(f.key)}
+						<li class:off>
+							<input type="checkbox" checked={!off} aria-label="{t('sim.include')}: {f.note || name(f.categoryId)}" onchange={(e) => setParts([f.key], e.currentTarget.checked)} />
+							<span class="fw">
+								<bdi class="bidi">{f.note || name(f.categoryId)}</bdi>
+								<small>{#if f.date}{f.date.slice(8)}.{f.date.slice(5, 7)} · {/if}<span class="dot" style:--c={tint(f.from)}></span>{person(f.from)?.name} <ArrowRight size={12} class="arr" /> <span class="dot" style:--c={tint(f.to)}></span>{person(f.to)?.name}{f.note ? ` · ${name(f.categoryId)}` : ''}{f.returned ? ` · ${t('sim.pay.already')}` : ''}{filtered && !f.inside ? ` · ${t('sim.pay.outside')}` : ''}</small>
+							</span>
+							<span class="n">{#if off}<s><Money value={f.amount} cents="none" /></s>{:else}<Money value={f.amount} cents="none" />{/if}</span>
+						</li>
+					{/each}
+				</ul>
 			</section>
 		{/if}
 
 		<section class="card" use:foldable={'sim:changes'} aria-label={t('sim.changes')}>
 			<h2>{t('sim.changes')} <HelpIcon topic="sim.next" /></h2>
-			{#if !changes.length}
+			{#if !changes.length && !sc.noPart.length && !sc.noIncome.length}
 				<p class="muted">{t('sim.none')}</p>
 			{:else}
 				<ul class="changes">
+					{#if sc.noPart.length}
+						<li>
+							<span>{t('sim.flows.off')}: <span class="num">{sc.noPart.length}</span></span>
+							<span class="n"></span>
+							<button class="undo" aria-label="{t('sim.undo')}: {t('sim.flows.off')}" title={t('sim.undo')} onclick={() => save({ ...sc, noPart: [] })}><Undo2 size={15} /></button>
+						</li>
+					{/if}
+					{#if sc.noIncome.length}
+						<li>
+							<span>{t('sim.incomes.off')}: <span class="num">{sc.noIncome.length}</span></span>
+							<span class="n">{#if incomeOff}−<Money value={incomeOff} cents="none" />{/if}</span>
+							<button class="undo" aria-label="{t('sim.undo')}: {t('sim.incomes.off')}" title={t('sim.undo')} onclick={() => save({ ...sc, noIncome: [] })}><Undo2 size={15} /></button>
+						</li>
+					{/if}
 					{#each changes as c (c.key)}
 						<li>
 							<span><bdi>{c.label}</bdi>{#if c.pct} <span class="num">−{c.pct}%</span>{/if}</span>
@@ -641,7 +732,7 @@
 							<button class="undo" aria-label="{t('sim.undo')}: {c.label}" title={t('sim.undo')} onclick={c.undo}><Undo2 size={15} /></button>
 						</li>
 					{/each}
-					<li class="tot"><span>{t('frame.total')}</span><span class="n">−<Money value={less} cents="none" /></span><span class="undo"></span></li>
+					{#if less}<li class="tot"><span>{t('frame.total')}</span><span class="n">−<Money value={less} cents="none" /></span><span class="undo"></span></li>{/if}
 				</ul>
 				<div class="acts">
 					<button onclick={toDiary}><NotebookPen size={16} /> {t('sim.toDiary')}</button>
@@ -1308,30 +1399,45 @@
 		margin: 8px 0 0;
 		font-size: 13px;
 	}
-	.flows {
-		margin-top: 12px;
-		max-width: 560px;
-	}
-	.flows summary {
-		min-height: 36px;
-		display: flex;
-		align-items: center;
-		color: var(--muted);
-		font-size: 14px;
-		cursor: pointer;
-	}
-	.flows ul {
-		margin: 0;
+	/* a list of switches: the parts between the two, the balance's incomes */
+	.tlist {
+		margin: 4px 0 0;
 		padding: 0;
+		max-width: 560px;
 		list-style: none;
 	}
-	.flows li {
+	.tlist li {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
 		gap: 10px;
 		min-height: 44px;
 		border-top: 1px solid var(--line);
+		font-size: 14px;
+	}
+	.tlist li:first-child {
+		border-top: none;
+	}
+	.tlist .fw {
+		flex: 1;
+	}
+	.tlist li.off .fw,
+	.tlist li.off .n {
+		opacity: 0.55;
+	}
+	.tlist li.fixed,
+	.tlist li.tot {
+		padding-inline-start: 28px;
+	}
+	.tlist li.tot {
+		border-top: 2px solid var(--line);
+	}
+	.tlist input {
+		width: 18px;
+		height: 18px;
+		flex: none;
+	}
+	.tlist .n {
+		flex: none;
 	}
 	.fw {
 		display: flex;
