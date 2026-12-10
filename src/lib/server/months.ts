@@ -3,6 +3,7 @@ import { addMonths, isMonth } from '../money.js';
 import type { MonthState } from '../month.js';
 import { InputError } from './budget.js';
 import { cleanRich, PAD_MAX } from '../rich.js';
+import { cleanReserves, type Reserve } from '../sim.js';
 
 /** The month's phases on the server: approving its plan, closing it, its conclusions — and what each forbids. */
 
@@ -66,6 +67,27 @@ export function setMonthPad(db: Database.Database, month: unknown, pad: unknown)
 	const html = cleanRich(pad, PAD_MAX);
 	put(db, month as string, 'pad = ?', html);
 	return html;
+}
+
+/**
+ * The sums already on the common account for the month, set by hand with why (the owner 11.12.2026: «выставить сумму
+ * самому с объяснением»): each lowers its person's transfer in the simulator. The month's own; none by default.
+ */
+export function monthReserves(db: Database.Database, month: unknown): Reserve[] {
+	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
+	const raw = (db.prepare('select reserves from month_states where month = ?').get(month) as { reserves: string | null } | undefined)?.reserves;
+	try {
+		return cleanReserves(JSON.parse(raw ?? '[]'));
+	} catch {
+		return [];
+	}
+}
+export function setMonthReserves(db: Database.Database, month: unknown, list: unknown): Reserve[] {
+	monthState(db, month);
+	const people = new Set((db.prepare('select id from people').all() as { id: number }[]).map((p) => p.id));
+	const clean = cleanReserves(list).filter((r) => people.has(r.personId));
+	put(db, month as string, 'reserves = ?', clean.length ? JSON.stringify(clean) : null);
+	return clean;
 }
 
 /** The conclusions of the month before: read again when this one is planned */

@@ -12,7 +12,7 @@ import { listGoals } from './goals.js';
 import { moveCellComments } from './comments.js';
 import { dropTags, listTags, setTags, tagId, tagsOf } from './tags.js';
 import { entriesSum, listExpenses } from './expenses.js';
-import { monthState, prevNote } from './months.js';
+import { monthReserves, monthState, prevNote } from './months.js';
 import { listTemplates } from './templates.js';
 import { isTemplate } from '../template.js';
 
@@ -74,7 +74,7 @@ export function getFrame(db: Database.Database, month: string) {
 	const sourceNext = (db.prepare('select min(month) as m from category_months where month > ? and plan is not null').get(month) as { m: string | null }).m;
 	// 3.12.2026, the planner folded into the categories: the tags on them, and the future expenses due this month
 	const due = goals.filter((g) => !g.done && nextDue(g, month) === month).map((g) => ({ goalId: g.id, name: g.name, amount: g.amount, personId: g.personId, categoryId: g.categoryId ?? null }));
-	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? and cast(substr(month, 1, 4) as integer) >= 1000 order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income'), starts: lines.filter((l) => l.section === 'start'), state: monthState(db, month), prevNote: isTemplate(month) ? null : prevNote(db, month), installments: isTemplate(month) ? [] : installments(db, month), expenses: listExpenses(db, month), templates: listTemplates(db) };
+	return { month, people, categories: listCategories(db), cells: monthCells(db, month), money, source, sourceNext, planMonths: (db.prepare('select distinct month from category_months where plan is not null and month <> ? and cast(substr(month, 1, 4) as integer) >= 1000 order by month desc').all(month) as { month: string }[]).map((r) => r.month), split: getSplit(db), tags: listTags(db), catTags: Object.fromEntries(tagsOf(db, 'cat')), due, tagCells: monthTagCells(db, month), incomes: lines.filter((l) => l.section === 'income'), starts: lines.filter((l) => l.section === 'start'), reserves: isTemplate(month) ? [] : monthReserves(db, month), state: monthState(db, month), prevNote: isTemplate(month) ? null : prevNote(db, month), installments: isTemplate(month) ? [] : installments(db, month), expenses: listExpenses(db, month), templates: listTemplates(db) };
 }
 
 /** How the family's shared expenses are split between the two; in halves until they say otherwise */

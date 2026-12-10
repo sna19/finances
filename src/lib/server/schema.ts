@@ -176,6 +176,8 @@ export const monthStates = sqliteTable('month_states', {
 	closedAt: text(),
 	note: text(),
 	pad: text(),
+	/** sums already on the common account, typed in the simulator with why (JSON, `Reserve[]`, lib/sim.ts) */
+	reserves: text(),
 	/** where the month's closing stopped (0 — not begun) and what was answered in it (JSON, lib/closing.ts) */
 	closeStep: integer().notNull().default(0),
 	closeData: text(),

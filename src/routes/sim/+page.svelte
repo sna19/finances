@@ -17,6 +17,7 @@
 	import Save from '@lucide/svelte/icons/save';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import Split from '@lucide/svelte/icons/split';
+	import Plus from '@lucide/svelte/icons/plus';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import Money from '#lib/Money.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
@@ -24,10 +25,10 @@
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
 	import { foldable } from '#lib/fold.js';
 	import { openDiary } from '#lib/diary.svelte.js';
-	import { addMonths, fmt } from '#lib/money.js';
+	import { addMonths, evalAmount, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { assignParts } from '#lib/shared.js';
-	import { CUTS, withoutParts, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, GAP, gapItems, isEmptyScenario, itemShare, payments, planItems, sameView, SIM_DATA, simItems, simulate, topParts, type Scenario, type SimData, type SimItem, type SimView } from '#lib/sim.js';
+	import { CUTS, type Reserve, withoutParts, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, GAP, gapItems, isEmptyScenario, itemShare, payments, planItems, sameView, SIM_DATA, simItems, simulate, topParts, type Scenario, type SimData, type SimItem, type SimView } from '#lib/sim.js';
 	import type { BillGap } from '#lib/statements.js';
 	import type { Category, Cell } from '#lib/frame.js';
 	import type { Expense } from '#lib/month.js';
@@ -51,6 +52,7 @@
 		money: { personId: number; income: number; received: number; passed: number; covers?: { label: string; amount: number }[] }[];
 		incomes?: BalLine[];
 		starts?: BalLine[];
+		reserves?: Reserve[];
 	}
 	let data = $state<Frame | null>(null);
 	let problem = $state<string | null>(null);
@@ -311,7 +313,7 @@
 	}
 	/** who pays the sources taken, and how much each transfers with the parts «за кого» settled — in the scenario */
 	/** already on the common account, as the balance marks it: each one transfers that much less */
-	const reserve = $derived(Object.fromEntries((data?.money ?? []).map((m) => [m.personId, (m.covers ?? []).reduce((n, c) => n + c.amount, 0)])));
+	const reserve = $derived(Object.fromEntries((data?.money ?? []).map((m) => [m.personId, (m.covers ?? []).reduce((n, c) => n + c.amount, 0) + hand.filter((r) => r.personId === m.personId).reduce((n, r) => n + r.amount, 0)])));
 	const pay = $derived(payments(used, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve));
 	/** every part between the two that the transfers settle now — the ones switched off too, to switch them back */
 	const flowsAll = $derived(payments(kept, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve).flows);
@@ -324,6 +326,25 @@
 	 */
 	const plusLines = $derived([...(data?.starts ?? []), ...(data?.incomes ?? [])].filter((l): l is BalLine & { amount: number } => !!l.amount && l.amount > 0));
 	let marking = $state<number | null>(null);
+	/** sums set by hand, with why: the month's own, kept on the server; none by default — it is the exception */
+	const hand = $derived(data?.reserves ?? []);
+	let draft = $state<{ id: string | null; personId: number; amount: string; note: string } | null>(null);
+	const editHand = (r: Reserve) => (draft = { id: r.id, personId: r.personId, amount: String(r.amount / 100), note: r.note });
+	async function saveHand(next: Reserve[]) {
+		try {
+			const r = await api('/api/month', { action: 'reserves', month: ui.month, reserves: next });
+			if (data) data.reserves = r.reserves;
+			draft = null;
+		} catch (e) {
+			toast = (e as Error).message;
+		}
+	}
+	function submitHand() {
+		const amount = evalAmount(draft?.amount);
+		if (!draft || !amount || amount <= 0 || !draft.note.trim()) return;
+		const r = { id: draft.id ?? Math.random().toString(36).slice(2, 10), personId: draft.personId, amount, note: draft.note.trim() };
+		saveHand(draft.id ? hand.map((x) => (x.id === draft!.id ? r : x)) : [...hand, r]);
+	}
 	async function markCovers(id: number, covers: boolean) {
 		marking = id;
 		try {
@@ -686,23 +707,61 @@
 						<span role="cell" class="n"><Money value={pay.transfer} cents="none" /></span>
 					</div>
 				</div>
-				{#if plusLines.length}
-					<!-- the owner 11.12.2026: «где в симуляторе тот самый случай уже имеющихся там денег (вписаны в балансе)? Именно их я и хочу пометить» -->
-					<h3 class="reserve-h">{t('sim.pay.reserve.mark')} <HelpIcon topic="balance.covers" size={16} /></h3>
-					<p class="muted small">{t('sim.pay.reserve.hint')}</p>
+				<!-- the owner 11.12.2026: «по умолчанию не должно быть помечено ни одно — ситуация исключительная… выставить сумму самому с объяснением» -->
+				<h3 class="reserve-h">{t('sim.pay.reserve.mark')} <HelpIcon topic="sim.reserve" size={16} /></h3>
+				<p class="muted small">{t('sim.pay.reserve.hint')}</p>
+				{#if hand.length}
 					<ul class="tlist">
-						{#each plusLines as l (l.id)}
-							<li class:off={!l.covers}>
-								<input type="checkbox" checked={l.covers} disabled={marking === l.id} aria-label="{t('line.covers')}: {l.label || t(l.section === 'start' ? 'sec.start' : 'sec.income')}" onchange={(e) => markCovers(l.id, e.currentTarget.checked)} />
+						{#each hand as r (r.id)}
+							<li>
 								<span class="fw">
-									<bdi class="bidi">{l.label || t(l.section === 'start' ? 'sec.start' : 'sec.income')}</bdi>
-									<small><span class="dot" style:--c={tint(l.personId)}></span>{person(l.personId)?.name} · {t(l.section === 'start' ? 'sec.start' : 'sec.income')}</small>
+									<bdi class="bidi">{r.note || t('sim.pay.reserve')}</bdi>
+									<small><span class="dot" style:--c={tint(r.personId)}></span>{person(r.personId)?.name}</small>
 								</span>
-								<span class="n"><Money value={l.amount} cents="none" /></span>
+								<span class="n"><Money value={r.amount} cents="none" /></span>
+								<button class="undo" aria-label="{t('sim.reserve.edit')}: {r.note}" title={t('sim.reserve.edit')} onclick={() => editHand(r)}><Pencil size={15} /></button>
+								<button class="undo" aria-label="{t('sim.reserve.del')}: {r.note}" title={t('sim.reserve.del')} onclick={() => saveHand(hand.filter((x) => x.id !== r.id))}><Trash2 size={15} /></button>
 							</li>
 						{/each}
 					</ul>
-					<p class="muted small"><a href="/?m={ui.month}">{t('balance.title')}</a></p>
+				{/if}
+				{#if draft}
+					<form
+						class="vadd rform"
+						onsubmit={(e) => {
+							e.preventDefault();
+							submitHand();
+						}}
+					>
+						<div class="seg2 rwho" role="radiogroup" aria-label={t('sim.reserve.who')}>
+							{#each data.people as p (p.id)}<button type="button" role="radio" aria-checked={draft.personId === p.id} class:on={draft.personId === p.id} onclick={() => (draft!.personId = p.id)}><span class="dot" style:--c={tint(p.id)}></span>{p.name}</button>{/each}
+						</div>
+						<label>{t('sim.reserve.amount')} <input class="num" inputmode="decimal" autocomplete="off" placeholder="0" bind:value={draft.amount} class:bad={!!draft.amount && !(evalAmount(draft.amount)! > 0)} /></label>
+						<label>{t('sim.reserve.why')} <input bind:value={draft.note} maxlength="120" placeholder={t('sim.reserve.whyPh')} /></label>
+						<button disabled={!(evalAmount(draft.amount)! > 0) || !draft.note.trim()}><Save size={16} /> {t('sim.reserve.save')}</button>
+						<button type="button" class="ghost" onclick={() => (draft = null)}>{t('sim.reserve.cancel')}</button>
+					</form>
+				{:else}
+					<div class="acts"><button onclick={() => (draft = { id: null, personId: data?.people[0]?.id ?? 0, amount: '', note: '' })}><Plus size={16} /> {t('sim.reserve.add')}</button></div>
+				{/if}
+				{#if plusLines.length}
+					{@const marked = plusLines.filter((l) => l.covers).length}
+					<details class="frombal" open={marked > 0}>
+						<summary>{t('sim.reserve.fromBalance')}{marked ? ` · ${t('sim.reserve.marked')}: ${marked}` : ''}</summary>
+						<ul class="tlist">
+							{#each plusLines as l (l.id)}
+								<li class:off={!l.covers}>
+									<input type="checkbox" checked={l.covers} disabled={marking === l.id} aria-label="{t('line.covers')}: {l.label || t(l.section === 'start' ? 'sec.start' : 'sec.income')}" onchange={(e) => markCovers(l.id, e.currentTarget.checked)} />
+									<span class="fw">
+										<bdi class="bidi">{l.label || t(l.section === 'start' ? 'sec.start' : 'sec.income')}</bdi>
+										<small><span class="dot" style:--c={tint(l.personId)}></span>{person(l.personId)?.name} · {t(l.section === 'start' ? 'sec.start' : 'sec.income')}</small>
+									</span>
+									<span class="n"><Money value={l.amount} cents="none" /></span>
+								</li>
+							{/each}
+						</ul>
+						<p class="muted small">{t('sim.reserve.fromBalance.hint')} <a href="/?m={ui.month}">{t('balance.title')}</a></p>
+					</details>
 				{/if}
 				{#each pay.people.filter((p) => p.transfer < 0) as p (p.personId)}
 					<p class="note small">{person(p.personId)?.name}: {t('sim.pay.back')} <b class="num"><Money value={-p.transfer} cents="none" /></b></p>
@@ -1464,6 +1523,49 @@
 		gap: 6px;
 		margin: 18px 0 2px;
 		font-size: 15px;
+	}
+	.rform {
+		margin-top: 8px;
+		max-width: 560px;
+	}
+	.rform .rwho {
+		flex: 1 1 100%;
+		margin-inline-start: 0;
+	}
+	.rform .rwho button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 36px;
+		padding: 0 14px;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		font-weight: normal;
+	}
+	.rform .rwho button.on {
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 600;
+	}
+	.rform input.bad {
+		border-color: var(--down, #c0392b);
+	}
+	.rform .ghost {
+		background: none;
+		color: var(--muted);
+	}
+	.frombal {
+		margin-top: 12px;
+		max-width: 560px;
+	}
+	.frombal summary {
+		min-height: 40px;
+		display: flex;
+		align-items: center;
+		color: var(--link, var(--muted));
+		font-size: 14px;
+		cursor: pointer;
 	}
 	.tlist li.fixed,
 	.tlist li.tot {

@@ -176,6 +176,13 @@
       "when": 1796927157649,
       "tag": "0024_line_covers",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1796945402569,
+      "tag": "0025_month_reserves",
+      "breakpoints": true
     }
   ]
 }

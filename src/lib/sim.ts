@@ -270,6 +270,29 @@ export function payments(items: SimItem[], on: (source: string) => boolean, peop
 	return { people: list, paid: list.reduce((n, p) => n + p.paid, 0), transfer: list.reduce((n, p) => n + p.transfer, 0), flows: flows.sort((a, b) => b.amount - a.amount) };
 }
 
+/** a sum already on the common account, set by hand in the simulator, with why (the owner 11.12.2026) */
+export interface Reserve {
+	id: string;
+	personId: number;
+	/** agorot, above zero */
+	amount: number;
+	note: string;
+}
+export const RESERVES_MAX = 20;
+/** kept sums made safe: a person, a whole positive amount, a short why; at most `RESERVES_MAX` */
+export function cleanReserves(raw: unknown): Reserve[] {
+	if (!Array.isArray(raw)) return [];
+	return raw
+		.flatMap((x) => {
+			const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+			const amount = typeof r.amount === 'number' ? Math.round(r.amount) : NaN;
+			if (!Number.isInteger(r.personId) || !(amount > 0 && amount < 1e11)) return [];
+			const id = typeof r.id === 'string' && /^[a-z0-9]{1,16}$/.test(r.id) ? r.id : Math.random().toString(36).slice(2, 10);
+			return [{ id, personId: r.personId as number, amount, note: typeof r.note === 'string' ? r.note.trim().slice(0, 120) : '' }];
+		})
+		.slice(0, RESERVES_MAX);
+}
+
 /** the scenario as a share of each category: left out — nothing, cut — what is left of it */
 export const factorOf = (sc: Pick<Scenario, 'out' | 'cut'>) => (id: number) => (sc.out.includes(id) ? 0 : (100 - (sc.cut[id] ?? 0)) / 100);
 

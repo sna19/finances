@@ -4,7 +4,7 @@ import { openDb } from './db.js';
 import { InputError, listPeople } from './budget.js';
 import { deleteExpense, listExpenses, saveExpense } from './expenses.js';
 import { getFrame, listCategories, mergeCategories, saveCategory, setCell } from './frame.js';
-import { approvePlan, closeMonth, guardMonth, monthPad, monthState, reopenMonth, setMonthNote, setMonthPad, unapprovePlan } from './months.js';
+import { approvePlan, closeMonth, guardMonth, monthPad, monthReserves, monthState, reopenMonth, setMonthNote, setMonthPad, setMonthReserves, unapprovePlan } from './months.js';
 
 function setup() {
 	const { sqlite: db } = openDb(':memory:');
@@ -156,5 +156,27 @@ describe("the month's notepad", () => {
 		expect(setMonthPad(db, M, '<p><br></p>')).toBeNull();
 		expect(monthPad(db, '2026-11')).toBeNull();
 		expect(() => setMonthPad(db, 'x', 'a')).toThrow(InputError);
+	});
+});
+
+describe('the sums already on the common account', () => {
+	it('none by default; kept cleaned for the month, an unknown person dropped', () => {
+		const { db } = setup();
+		expect(monthReserves(db, M)).toEqual([]);
+		const person = (db.prepare('select id from people limit 1').get() as { id: number }).id;
+		const kept = setMonthReserves(db, M, [
+			{ id: 'a1', personId: person, amount: 50000.4, note: '  остаток с прошлого месяца  ' },
+			{ personId: 999, amount: 100, note: 'x' },
+			{ personId: person, amount: -5, note: 'минус' },
+			{ personId: person, amount: 20000 }
+		]);
+		expect(kept).toHaveLength(2);
+		expect(kept[0]).toEqual({ id: 'a1', personId: person, amount: 50000, note: 'остаток с прошлого месяца' });
+		expect(kept[1]).toMatchObject({ personId: person, amount: 20000, note: '' });
+		expect(monthReserves(db, M)).toEqual(kept);
+		expect(monthReserves(db, '2026-11')).toEqual([]);
+		expect(setMonthReserves(db, M, [])).toEqual([]);
+		expect(monthReserves(db, M)).toEqual([]);
+		expect(() => setMonthReserves(db, 'x', [])).toThrow(InputError);
 	});
 });
