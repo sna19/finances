@@ -42,13 +42,15 @@
 	 * the list below ranks the groups and holds the switches; what changed is listed, and becomes a conclusion in the
 	 * diary or the next month's plan. The scenario is the device's own, one for each month.
 	 */
+	type BalLine = { id: number; personId: number; section: string; label: string; amount: number | null; covers: boolean };
 	interface Frame {
 		people: { id: number; name: string; color: string }[];
 		categories: Category[];
 		cells: Cell[];
 		expenses: Expense[];
 		money: { personId: number; income: number; received: number; passed: number; covers?: { label: string; amount: number }[] }[];
-		incomes?: { id: number; personId: number; label: string; amount: number | null }[];
+		incomes?: BalLine[];
+		starts?: BalLine[];
 	}
 	let data = $state<Frame | null>(null);
 	let problem = $state<string | null>(null);
@@ -310,12 +312,29 @@
 	/** who pays the sources taken, and how much each transfers with the parts «за кого» settled — in the scenario */
 	/** already on the common account, as the balance marks it: each one transfers that much less */
 	const reserve = $derived(Object.fromEntries((data?.money ?? []).map((m) => [m.personId, (m.covers ?? []).reduce((n, c) => n + c.amount, 0)])));
-	const reserveLines = $derived((data?.money ?? []).flatMap((m) => (m.covers ?? []).map((c) => ({ ...c, personId: m.personId }))));
 	const pay = $derived(payments(used, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve));
 	/** every part between the two that the transfers settle now — the ones switched off too, to switch them back */
 	const flowsAll = $derived(payments(kept, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve).flows);
 	const flowsOn = $derived(flowsAll.filter((f) => !partsOff.has(f.key)));
 	const incomesOn = $derived(incomeLines.filter((l) => !incomesOff.has(l.id)));
+	/**
+	 * the balance's lines that add money — on the accounts and the incomes — each to mark «уже на общем счёте» right here
+	 * (the owner 11.12.2026: «где в симуляторе тот самый случай уже имеющихся там денег… их я и хочу пометить»). The
+	 * same mark as in the balance's «⋯»: one fact, kept with the line.
+	 */
+	const plusLines = $derived([...(data?.starts ?? []), ...(data?.incomes ?? [])].filter((l): l is BalLine & { amount: number } => !!l.amount && l.amount > 0));
+	let marking = $state<number | null>(null);
+	async function markCovers(id: number, covers: boolean) {
+		marking = id;
+		try {
+			await api('/api/lines', { action: 'edit', id, covers });
+			data = await api(`/api/frame?m=${ui.month}`);
+		} catch (e) {
+			toast = (e as Error).message;
+		} finally {
+			marking = null;
+		}
+	}
 	const two = $derived((data?.people.length ?? 0) > 1 && !none);
 	const payTransfer = $derived(pay.people.reduce((n, p) => n + Math.max(0, p.transfer), 0));
 	/** one scale for every bar of the screen: the groups and the payers are read against each other */
@@ -667,8 +686,23 @@
 						<span role="cell" class="n"><Money value={pay.transfer} cents="none" /></span>
 					</div>
 				</div>
-				{#if reserveLines.length}
-					<p class="muted small">{t('sim.pay.reserve.from')}:{' '}{#each reserveLines as r, i (i)}{i ? ' · ' : ''}<span class="dot" style:--c={tint(r.personId)}></span><bdi>{r.label || t('sim.pay.reserve')}</bdi> <b class="num"><Money value={r.amount} cents="none" /></b>{/each} · <a href="/?m={ui.month}">{t('balance.title')}</a></p>
+				{#if plusLines.length}
+					<!-- the owner 11.12.2026: «где в симуляторе тот самый случай уже имеющихся там денег (вписаны в балансе)? Именно их я и хочу пометить» -->
+					<h3 class="reserve-h">{t('sim.pay.reserve.mark')} <HelpIcon topic="balance.covers" size={16} /></h3>
+					<p class="muted small">{t('sim.pay.reserve.hint')}</p>
+					<ul class="tlist">
+						{#each plusLines as l (l.id)}
+							<li class:off={!l.covers}>
+								<input type="checkbox" checked={l.covers} disabled={marking === l.id} aria-label="{t('line.covers')}: {l.label || t(l.section === 'start' ? 'sec.start' : 'sec.income')}" onchange={(e) => markCovers(l.id, e.currentTarget.checked)} />
+								<span class="fw">
+									<bdi class="bidi">{l.label || t(l.section === 'start' ? 'sec.start' : 'sec.income')}</bdi>
+									<small><span class="dot" style:--c={tint(l.personId)}></span>{person(l.personId)?.name} · {t(l.section === 'start' ? 'sec.start' : 'sec.income')}</small>
+								</span>
+								<span class="n"><Money value={l.amount} cents="none" /></span>
+							</li>
+						{/each}
+					</ul>
+					<p class="muted small"><a href="/?m={ui.month}">{t('balance.title')}</a></p>
 				{/if}
 				{#each pay.people.filter((p) => p.transfer < 0) as p (p.personId)}
 					<p class="note small">{person(p.personId)?.name}: {t('sim.pay.back')} <b class="num"><Money value={-p.transfer} cents="none" /></b></p>
@@ -1423,6 +1457,13 @@
 	.tlist li.off .fw,
 	.tlist li.off .n {
 		opacity: 0.55;
+	}
+	.reserve-h {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 18px 0 2px;
+		font-size: 15px;
 	}
 	.tlist li.fixed,
 	.tlist li.tot {
