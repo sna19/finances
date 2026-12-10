@@ -1,0 +1,1 @@
+ALTER TABLE `lines` ADD `covers` integer DEFAULT false NOT NULL;

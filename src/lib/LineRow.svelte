@@ -45,6 +45,7 @@
 		<span class="lwrap">
 			<input class="label" dir="auto" value={l.label} placeholder={t('line.label')} aria-label={t('line.label')} onchange={(e) => onEdit({ label: e.currentTarget.value })} />
 			{#if l.transferTo !== null}<small class="tag">{t('line.to')} {other}</small>{/if}
+			{#if l.covers}<small class="tag">{t('line.covers')}</small>{/if}
 		</span>
 		<input
 			class="amt num"

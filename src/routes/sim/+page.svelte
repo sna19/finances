@@ -47,7 +47,7 @@
 		categories: Category[];
 		cells: Cell[];
 		expenses: Expense[];
-		money: { personId: number; income: number; received: number; passed: number }[];
+		money: { personId: number; income: number; received: number; passed: number; covers?: { label: string; amount: number }[] }[];
 	}
 	let data = $state<Frame | null>(null);
 	let problem = $state<string | null>(null);
@@ -285,7 +285,10 @@
 		return out;
 	}
 	/** who pays the sources taken, and how much each transfers with the parts «за кого» settled — in the scenario */
-	const pay = $derived(payments(kept, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside));
+	/** already on the common account, as the balance marks it: each one transfers that much less */
+	const reserve = $derived(Object.fromEntries((data?.money ?? []).map((m) => [m.personId, (m.covers ?? []).reduce((n, c) => n + c.amount, 0)])));
+	const reserveLines = $derived((data?.money ?? []).flatMap((m) => (m.covers ?? []).map((c) => ({ ...c, personId: m.personId }))));
+	const pay = $derived(payments(kept, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside, reserve));
 	const two = $derived((data?.people.length ?? 0) > 1 && !none);
 	const payTransfer = $derived(pay.people.reduce((n, p) => n + Math.max(0, p.transfer), 0));
 	/** one scale for every bar of the screen: the groups and the payers are read against each other */
@@ -585,12 +588,22 @@
 							<span role="cell" class="n"><Money value={-pay.people.reduce((n, p) => n + p.already, 0)} cents="none" sign /></span>
 						</div>
 					{/if}
+					{#if pay.people.some((p) => p.reserve)}
+						<div class="pr" role="row">
+							<span role="rowheader">{t('sim.pay.reserve')}</span>
+							{#each pay.people as p (p.personId)}<span role="cell" class="n">{#if p.reserve}<Money value={-p.reserve} cents="none" sign />{:else}—{/if}</span>{/each}
+							<span role="cell" class="n"><Money value={-pay.people.reduce((n, p) => n + p.reserve, 0)} cents="none" sign /></span>
+						</div>
+					{/if}
 					<div class="pr pt" role="row">
 						<span role="rowheader">{t('sim.pay.transfer')}</span>
 						{#each pay.people as p (p.personId)}<span role="cell" class="n"><Money value={p.transfer} cents="none" /></span>{/each}
 						<span role="cell" class="n"><Money value={pay.transfer} cents="none" /></span>
 					</div>
 				</div>
+				{#if reserveLines.length}
+					<p class="muted small">{t('sim.pay.reserve.from')}:{' '}{#each reserveLines as r, i (i)}{i ? ' · ' : ''}<span class="dot" style:--c={tint(r.personId)}></span><bdi>{r.label || t('sim.pay.reserve')}</bdi> <b class="num"><Money value={r.amount} cents="none" /></b>{/each} · <a href="/?m={ui.month}">{t('balance.title')}</a></p>
+				{/if}
 				{#each pay.people.filter((p) => p.transfer < 0) as p (p.personId)}
 					<p class="note small">{person(p.personId)?.name}: {t('sim.pay.back')} <b class="num"><Money value={-p.transfer} cents="none" /></b></p>
 				{/each}

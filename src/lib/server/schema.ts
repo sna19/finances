@@ -66,6 +66,12 @@ export const lines = sqliteTable(
 		transferTo: integer().references(() => people.id),
 		/** a transfer made to settle the month's shared expenses (stage 5); other transfers are not counted there */
 		settles: integer({ mode: 'boolean' }).notNull().default(false),
+		/**
+		 * Money on the accounts or an income already on the common account for the month's card charges (owner
+		 * 10.12.2026: «на счету уже отложены деньги, которые частично должны покрыть расходы… в балансе я уже добавил
+		 * эту сумму в плюс»): the simulator takes it off what its person transfers. Only a line that adds.
+		 */
+		covers: integer({ mode: 'boolean' }).notNull().default(false),
 		/** what the next month takes of this line: amount (label and sum) | label | none */
 		carry: text().notNull().default('label'),
 		note: text(),

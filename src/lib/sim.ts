@@ -206,7 +206,9 @@ export interface PayPerson {
 	whom: number;
 	/** put in beforehand for the other's payment from a source taken (a part «уже внёс») */
 	already: number;
-	/** to transfer: paid + whom − already; below zero — this person gets it back from the other */
+	/** already on the common account for the month, as the balance marks it (a line «уже на общем счёте») */
+	reserve: number;
+	/** to transfer: paid + whom − already − reserve; below zero — this person gets it back from the other */
 	transfer: number;
 }
 export interface Payments {
@@ -220,10 +222,12 @@ export interface Payments {
  * Who pays how much for the sources taken, and how much each transfers when the parts «за кого» are settled. A part
  * not yet paid back moves the sum whatever its source: one who paid for the other from a personal account transfers
  * that much less. A part put in beforehand counts only where it was paid from a source taken: the money is already
- * there. `factor` is the scenario's: a category left out gives nothing, a cut one — its share.
+ * there. `factor` is the scenario's: a category left out gives nothing, a cut one — its share. `reserve` — what each
+ * already has on the common account for the month (the balance's lines «уже на общем счёте», the owner 10.12.2026):
+ * taken off the transfer; the scenario does not touch it, the money is there.
  */
-export function payments(items: SimItem[], on: (source: string) => boolean, people: number[], factor: (categoryId: number) => number = () => 1, outside = true): Payments {
-	const by = new Map(people.map((id) => [id, { personId: id, paid: 0, whom: 0, already: 0, transfer: 0 }]));
+export function payments(items: SimItem[], on: (source: string) => boolean, people: number[], factor: (categoryId: number) => number = () => 1, outside = true, reserve: Record<number, number> = {}): Payments {
+	const by = new Map(people.map((id) => [id, { personId: id, paid: 0, whom: 0, already: 0, reserve: reserve[id] ?? 0, transfer: 0 }]));
 	const flows: PayFlow[] = [];
 	for (const it of items) {
 		const f = factor(it.categoryId);
@@ -243,7 +247,7 @@ export function payments(items: SimItem[], on: (source: string) => boolean, peop
 			flows.push({ id: it.id, categoryId: it.categoryId, date: it.date, note: it.note, from: it.personId, to: to.personId, amount: a, inside, returned: p.returned });
 		}
 	}
-	const list = [...by.values()].map((p) => ({ ...p, transfer: p.paid + p.whom - p.already }));
+	const list = [...by.values()].map((p) => ({ ...p, transfer: p.paid + p.whom - p.already - p.reserve }));
 	return { people: list, paid: list.reduce((n, p) => n + p.paid, 0), transfer: list.reduce((n, p) => n + p.transfer, 0), flows: flows.sort((a, b) => b.amount - a.amount) };
 }
 

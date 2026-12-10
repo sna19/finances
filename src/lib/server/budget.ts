@@ -24,9 +24,9 @@ export interface Account {
 }
 
 const LINE = `select id, month, person_id as personId, section, account_id as accountId, label, expr, amount, transfer_to as transferTo,
-	settles, carry, note, sort_order as sortOrder, category_id as categoryId, no_link as noLink from lines`;
-type RawLine = Omit<Line, 'settles' | 'noLink'> & { settles: number; noLink: number };
-const line = (r: RawLine): Line => ({ ...r, settles: !!r.settles, noLink: !!r.noLink });
+	settles, covers, carry, note, sort_order as sortOrder, category_id as categoryId, no_link as noLink from lines`;
+type RawLine = Omit<Line, 'settles' | 'covers' | 'noLink'> & { settles: number; covers: number; noLink: number };
+const line = (r: RawLine): Line => ({ ...r, settles: !!r.settles, covers: !!r.covers, noLink: !!r.noLink });
 
 /** When the family's month starts, and which calendar month names it; the calendar month until they say otherwise */
 export function getPeriod(db: Database.Database): Period {
@@ -122,6 +122,8 @@ export function editLine(db: Database.Database, id: number, b: Record<string, un
 		if (to === null) set.settles = 0;
 	}
 	if (b.settles !== undefined) set.settles = b.settles && (set.transfer_to ?? cur.transferTo) !== null && set.transfer_to !== null ? 1 : 0;
+	// already on the common account: only a line that adds — money on the accounts or an income
+	if (b.covers !== undefined) set.covers = b.covers === true && (cur.section === 'start' || cur.section === 'income') ? 1 : 0;
 	if (b.carry !== undefined) {
 		if (!CARRIES.includes(b.carry as Carry)) throw new InputError('Неверное «в следующий месяц»');
 		set.carry = b.carry;
@@ -139,6 +141,8 @@ export function editLine(db: Database.Database, id: number, b: Record<string, un
 	if (b.section !== undefined && b.id !== undefined) {
 		if (!isSection(b.section)) throw new InputError('Неверный раздел');
 		set.section = b.section;
+		// moved to a section that spends: it covers nothing
+		if (b.section !== 'start' && b.section !== 'income') set.covers = 0;
 	}
 	const cols = Object.keys(set);
 	if (cols.length) db.prepare(`update lines set ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where id = ?`).run(...cols.map((c) => set[c]), id);

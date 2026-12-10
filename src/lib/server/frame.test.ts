@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dueIn, frameBalance, nextDueMonth, personFrame, STARTER } from '../frame.js';
 import { openDb } from './db.js';
 import { listComments, setComment } from './comments.js';
-import { addLine, deleteLine, InputError, listPeople } from './budget.js';
+import { addLine, deleteLine, editLine, InputError, listPeople } from './budget.js';
 import { copyPlan, getFrame, listCategories, mergeCategories, orderCategories, removeCategories, saveCategory, seedCategories, setCell, setTagCell, splitPlan } from './frame.js';
 import { getReport } from './report.js';
 import { movePlan } from './planMove.js';
@@ -140,7 +140,16 @@ describe('the frame of a month', () => {
 		// the month's incomes come by name: the balance's own lines
 		expect(getFrame(db, M).incomes.map((l) => [l.label, l.amount])).toEqual([['Зарплата', 100000]]);
 		const money = getFrame(db, M).money.find((m) => m.personId === a.id)!;
-		expect(money).toEqual({ personId: a.id, income: 100000, received: 0, passed: 0, charged: 110000, settled: 0, future: 0 });
+		expect(money).toEqual({ personId: a.id, income: 100000, received: 0, passed: 0, charged: 110000, settled: 0, future: 0, covers: [] });
+		// money already on the common account: a line that adds may be marked, one that spends may not
+		const kept = addLine(db, { month: M, personId: b.id, section: 'start', label: 'Отложено на общем', expr: '250' });
+		editLine(db, kept.id, { covers: true });
+		expect(getFrame(db, M).money.find((m) => m.personId === b.id)!.covers).toEqual([{ label: 'Отложено на общем', amount: 25000 }]);
+		const card = addLine(db, { month: M, personId: b.id, section: 'cards', label: 'Карта', expr: '50' });
+		expect(editLine(db, card.id, { covers: true }).covers).toBe(false);
+		expect(editLine(db, kept.id, { section: 'other', id: kept.id }).covers).toBe(false);
+		deleteLine(db, kept.id);
+		deleteLine(db, card.id);
 		// his part of a tax put into the account of the other, which paid it: passed by him, received by the other
 		const tax = addLine(db, { month: M, personId: a.id, section: 'other', label: 'Налог, моя часть', expr: '300', transferTo: b.id });
 		const both = getFrame(db, M).money;

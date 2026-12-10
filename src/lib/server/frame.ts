@@ -66,7 +66,9 @@ export function getFrame(db: Database.Database, month: string) {
 		const future = goalsTotal(goals.filter((g) => g.personId === p.id), month).now;
 		// only the transfers made to settle the shared expenses count in the settlement — not a tax or a gift
 		const settled = lines.filter((l) => l.personId === p.id && l.transferTo !== null && l.settles).reduce((s, l) => s + (l.amount ?? 0), 0);
-		return { personId: p.id, income: b.income, received: b.received, passed: b.passed, charged: b.spent - b.passed, settled, future };
+		// already on the common account for the cards: what the simulator takes off this one's transfer
+		const covers = lines.filter((l) => l.personId === p.id && l.covers && l.amount).map((l) => ({ label: l.label, amount: l.amount! }));
+		return { personId: p.id, income: b.income, received: b.received, passed: b.passed, charged: b.spent - b.passed, settled, future, covers };
 	});
 	const source = (db.prepare('select max(month) as m from category_months where month < ? and cast(substr(month, 1, 4) as integer) >= 1000 and plan is not null').get(month) as { m: string | null }).m;
 	const sourceNext = (db.prepare('select min(month) as m from category_months where month > ? and plan is not null').get(month) as { m: string | null }).m;

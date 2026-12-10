@@ -84,9 +84,13 @@ describe('the simulator', () => {
 		// she paid the tax from her account, half of it mine: I transfer that much more; her gift from my card — she
 		// transfers it; the dinner part I put in beforehand is not transferred again; the cash part paid back is gone
 		expect(p.people).toEqual([
-			{ personId: ME, paid: 600000, whom: 150000 + 50000 - 40000, already: 50000, transfer: 600000 + 160000 - 50000 },
-			{ personId: HER, paid: 500000, whom: -160000, already: 0, transfer: 340000 }
+			{ personId: ME, paid: 600000, whom: 150000 + 50000 - 40000, already: 50000, reserve: 0, transfer: 600000 + 160000 - 50000 },
+			{ personId: HER, paid: 500000, whom: -160000, already: 0, reserve: 0, transfer: 340000 }
 		]);
+		// money she already set aside on the common account: she transfers that much less, the scenario does not touch it
+		const kept = payments(items, cards, [ME, HER], factorOf({ out: [FOOD], cut: {} }), true, { [HER]: 100000 });
+		expect(kept.people.find((x) => x.personId === HER)).toMatchObject({ reserve: 100000, transfer: 500000 - 400000 - 160000 - 100000 });
+		expect(kept.transfer).toBe(kept.paid - 50000 - 100000);
 		expect(p.paid).toBe(1100000);
 		expect(p.transfer).toBe(1050000);
 		expect(p.flows.map((f) => [f.id, f.from, f.to, f.amount, f.inside, f.returned])).toEqual([

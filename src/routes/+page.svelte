@@ -539,6 +539,14 @@
 	<div class="sheet" role="dialog" aria-label={l.label || t('line.more')}>
 		<header><b>{l.label || t('line.more')}</b><button class="link" onclick={() => (more = null)}>{t('done')}</button></header>
 		{#if l.expr && l.expr !== String((l.amount ?? 0) / 100)}<p class="muted small">{t('line.breakdown')}: <span class="num">{l.expr}</span></p>{/if}
+		{#if (l.section === 'income' || l.section === 'start') && (data?.people.length ?? 0) > 1}
+			<!-- the owner 10.12.2026: «на счету уже отложены деньги… в балансе я уже добавил эту сумму в плюс» -->
+			<div class="covers">
+				<label class="settles"><input type="checkbox" checked={l.covers} onchange={(e) => patchMore({ covers: e.currentTarget.checked })} /> {t('line.covers')}</label>
+				<HelpIcon topic="balance.covers" size={16} />
+			</div>
+			<p class="muted small">{t('line.covers.hint')}</p>
+		{/if}
 		{#if l.section !== 'income' && l.section !== 'start'}
 			<p class="lbl">{t('line.transfer')} <HelpIcon topic="balance.transfer" size={16} /></p>
 			<div class="seg wrap">
@@ -1139,6 +1147,11 @@
 	.seg button.on {
 		background: var(--surface);
 		font-weight: 700;
+	}
+	.covers {
+		display: flex;
+		align-items: center;
+		gap: 4px;
 	}
 	.settles {
 		display: flex;
