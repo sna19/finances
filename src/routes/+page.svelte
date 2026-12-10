@@ -14,8 +14,9 @@
 	import { foldable } from '#lib/fold.js';
 	import MonthNav from '#lib/MonthNav.svelte';
 	import ViewSwitch from '#lib/ViewSwitch.svelte';
+	import MonthPad from '#lib/MonthPad.svelte';
 	import { api, ui } from '#lib/ui.svelte.js';
-	import { CARRIES, familyBalance, personBalance, type Line, type PersonBalance, type Section } from '#lib/balance.js';
+	import { CARRIES, familyBalance, isTransfer, personBalance, withoutTransfers, type Line, type PersonBalance, type Section } from '#lib/balance.js';
 	import { fmt, isMonth } from '#lib/money.js';
 	import { colorOf, paletteKeys } from '#lib/palette.js';
 	import { i18n, monthName, t, type Key } from '#lib/i18n.svelte.js';
@@ -39,6 +40,8 @@
 		source: string | null;
 		/** what each card of the month's statements charges */
 		bills?: { accountId: number; personId: number; card: string; amount: number }[];
+		/** the month's notepad, the same for both people */
+		pad?: string | null;
 	}
 	let month = $state(ui.month);
 	let data = $state<Data | null>(null);
@@ -47,7 +50,11 @@
 	let more = $state<Line | null>(null);
 	let note = $state('');
 
-	const balances = $derived(data ? data.people.map((p) => personBalance(p.id, data!.lines)) : []);
+	/** the money the two pass to each other: in the balance, or each one's own money alone (owner 10.12.2026) */
+	let transfers = $state(true);
+	const counted = $derived(data ? (transfers ? data.lines : withoutTransfers(data.lines)) : []);
+	const hidden = $derived(transfers || !data ? [] : data.lines.filter(isTransfer));
+	const balances = $derived(data ? data.people.map((p) => personBalance(p.id, counted)) : []);
 	const family = $derived(familyBalance(balances));
 	const shown = $derived(view === 'all' ? balances : balances.filter((b) => b.personId === view));
 	const person = (id: number | null) => data?.people.find((p) => p.id === id);
@@ -108,11 +115,12 @@
 	const FLOW: Section[] = ['start', 'income', 'cards', 'standing', 'bank', 'other'];
 	const isOpen = (pid: number, sec: Section) => opened[`${pid}:${sec}`] ?? sec === 'cards';
 	const toggle = (pid: number, sec: Section) => (opened[`${pid}:${sec}`] = !isOpen(pid, sec));
-	function setLayout(l: Layout, run = showRun) {
+	function setLayout(l: Layout, run = showRun, tr = transfers) {
 		layout = l;
 		showRun = run;
+		transfers = tr;
 		try {
-			localStorage.setItem('finances-balance-layout', JSON.stringify({ layout: l, run }));
+			localStorage.setItem('finances-balance-layout', JSON.stringify({ layout: l, run, transfers: tr }));
 		} catch {
 			/* a private window: until the page is closed */
 		}
@@ -121,6 +129,12 @@
 	/** a section's own money, without what only passed between the two */
 	const ownTotal = (b: PersonBalance, sec: Section) => sectionOf(b, sec).rows.filter((r) => !r.mirror && r.line.transferTo === null).reduce((n, r) => n + r.value, 0);
 	const biggest = (b: PersonBalance) => Math.max(1, ...b.sections.map((x) => Math.abs(x.total)));
+
+	async function savePad(html: string) {
+		const m = month;
+		const r = await api('/api/month', { action: 'pad', month: m, pad: html });
+		if (data && data.month === m) data.pad = r.pad;
+	}
 
 	async function load(m = month) {
 		try {
@@ -137,6 +151,7 @@
 			const v = JSON.parse(localStorage.getItem('finances-balance-layout') ?? '{}');
 			if ((LAYOUTS as readonly string[]).includes(v.layout)) layout = v.layout;
 			showRun = v.run === true;
+			transfers = v.transfers !== false;
 		} catch {
 			/* nothing remembered */
 		}
@@ -430,6 +445,7 @@
 {:else if data}
 	<ViewSwitch people={data.people} />
 
+	<MonthPad {month} value={data.pad ?? null} onSave={savePad} />
 	{#if !data.lines.length}
 		<section class="card empty">
 			<h2>{t('month.empty')}</h2>
@@ -474,6 +490,17 @@
 			{#each LAYOUTS as l (l)}<button role="radio" aria-checked={layout === l} class:on={layout === l} onclick={() => setLayout(l)}>{t(`layout.${l}` as Key)}</button>{/each}
 			{#if layout === 'ledger'}<label class="runsw"><input type="checkbox" checked={showRun} onchange={(e) => setLayout(layout, e.currentTarget.checked)} /> {t('layout.running')}</label>{/if}
 		</div>
+		{#if data.people.length > 1 && (data.lines.some(isTransfer) || !transfers)}
+			<!-- the owner 10.12.2026: «в баланс… увидеть без и с переводами — это даёт более точную картину» -->
+			<div class="chooser" role="radiogroup" aria-label={t('bal.transfers')}>
+				<span class="clabel">{t('bal.transfers')} <HelpIcon topic="balance.transfers" size={16} /></span>
+				<button role="radio" aria-checked={transfers} class:on={transfers} onclick={() => setLayout(layout, showRun, true)}>{t('bal.transfers.with')}</button>
+				<button role="radio" aria-checked={!transfers} class:on={!transfers} onclick={() => setLayout(layout, showRun, false)}>{t('bal.transfers.without')}</button>
+			</div>
+			{#if hidden.length}
+				<p class="muted small hidden-tr">{t('bal.transfers.hidden')}: {hidden.length} · <Money value={hidden.reduce((n, l) => n + (l.amount ?? 0), 0)} /></p>
+			{/if}
+		{/if}
 		{#if layout === 'classic'}
 			{#if view === 'all'}
 				<section class="card family" use:foldable={'bal:family'}>
@@ -699,6 +726,9 @@
 		background: var(--text);
 		color: var(--bg);
 		font-weight: 600;
+	}
+	.hidden-tr {
+		margin: -6px 0 12px;
 	}
 	.runsw {
 		display: inline-flex;

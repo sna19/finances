@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categorySums, cleanScenario, cutPlans, factorOf, GAP, gapItems, payments, simItems, simulate, sourceOf, topParts } from './sim.js';
+import { categorySums, cleanScenario, cutPlans, factorOf, GAP, gapItems, itemShare, PLAN, payments, planItems, simItems, simulate, sourceOf, topParts } from './sim.js';
 
 describe('the simulator', () => {
 	const rows = [
@@ -8,7 +8,7 @@ describe('the simulator', () => {
 		{ id: 3, groupId: null, amount: 40000 }
 	];
 	it('a month without a category, and with less of another', () => {
-		const r = simulate(rows, { out: [1], cut: { 2: 25, 1: 50 } });
+		const r = simulate(rows, { out: [1], cut: { 2: 25, 1: 50 }, drop: [] });
 		expect(r.before).toBe(640000);
 		expect(r.after).toBe(75000 + 40000);
 		// left out wins over a cut; the biggest change first
@@ -16,11 +16,20 @@ describe('the simulator', () => {
 			{ id: 1, kind: 'out', pct: 100, less: 500000 },
 			{ id: 2, kind: 'cut', pct: 25, less: 25000 }
 		]);
-		expect(simulate(rows, { out: [], cut: {} })).toMatchObject({ before: 640000, after: 640000, changes: [] });
+		expect(simulate(rows, { out: [], cut: {}, drop: [] })).toMatchObject({ before: 640000, after: 640000, changes: [] });
 	});
 	it('a kept scenario is made safe', () => {
-		expect(cleanScenario({ out: [1, 1, 'x', 2.5], cut: { 3: 25, 4: 0, 5: 300, x: 10 } })).toEqual({ out: [1], cut: { 3: 25 } });
-		expect(cleanScenario(null)).toEqual({ out: [], cut: {} });
+		expect(cleanScenario({ out: [1, 1, 'x', 2.5], cut: { 3: 25, 4: 0, 5: 300, x: 10 }, drop: ['e1', 'e1', 3] })).toEqual({ out: [1], cut: { 3: 25 }, drop: ['e1'] });
+		expect(cleanScenario(null)).toEqual({ out: [], cut: {}, drop: [] });
+	});
+	it('single expenses left out: a category cut is a share of what is left of it', () => {
+		const r = simulate([{ id: 1, groupId: null, amount: 100000, kept: 60000 }, { id: 2, groupId: null, amount: 50000, kept: 10000 }], { out: [2], cut: { 1: 50 }, drop: ['e9'] });
+		expect(r.before).toBe(150000);
+		expect(r.after).toBe(30000);
+		expect(r.changes).toEqual([
+			{ id: 1, kind: 'cut', pct: 50, less: 30000 },
+			{ id: 2, kind: 'out', pct: 100, less: 10000 }
+		]);
 	});
 	it('the biggest parts and the rest folded, each keeping its key', () => {
 		const p = topParts([{ key: 'a', amount: 5 }, { key: 'b', amount: 50 }, { key: 'c', amount: 0 }, { key: 'd', amount: 7 }, { key: 'e', amount: 3 }], 3);
@@ -32,7 +41,7 @@ describe('the simulator', () => {
 			{ categoryId: 2, personId: 2, fact: 10000 },
 			{ categoryId: 1, personId: 1, fact: 500000 }
 		];
-		expect(cutPlans(cells, { out: [1], cut: { 1: 50, 2: 25 } }, [1, 2])).toEqual([
+		expect(cutPlans(cells, { out: [1], cut: { 1: 50, 2: 25 }, drop: [] }, [1, 2])).toEqual([
 			{ categoryId: 2, personId: 1, from: 61234, plan: 46000 },
 			{ categoryId: 2, personId: 2, from: 10000, plan: 8000 }
 		]);
@@ -58,7 +67,8 @@ describe('the simulator', () => {
 	it('the month record by record: its source, and what was typed beside the records', () => {
 		const items = simItems(cells, expenses);
 		expect(items.map((x) => x.source)).toEqual(['card:1111', 'card:1111', 'card:2222', 'card:2222', 'bank', 'cash', 'other']);
-		expect(items.at(-1)).toMatchObject({ id: null, categoryId: FOOD, personId: ME, amount: 40000 });
+		expect(items.at(-1)).toMatchObject({ key: `h${FOOD}:${ME}`, id: null, categoryId: FOOD, personId: ME, amount: 40000 });
+		expect(items[0].key).toBe('e1');
 		expect(sourceOf({ cash: false, source: 'manual' })).toBe('other');
 		// as paid — whole to the payer; by whom — the parts moved, the third person's part left out
 		const all = () => true;
@@ -86,14 +96,48 @@ describe('the simulator', () => {
 		]);
 		// a month without the tax: its part moves nothing
 		const without = payments(items, cards, [ME, HER], factorOf({ out: [TAX], cut: {} }));
+		// the parts of other sources not taken: only what the cards taken hold
+		expect(payments(items, cards, [ME, HER], undefined, false).people.map((x) => x.transfer)).toEqual([600000 + 50000 - 40000 - 50000, 500000 - 50000 + 40000]);
 		expect(without.people.map((x) => x.transfer)).toEqual([600000 + 10000 - 50000, 500000 - 10000]);
 		// food cut by half: the cards' charges are less
 		expect(payments(items, cards, [ME, HER], factorOf({ out: [], cut: { [FOOD]: 50 } })).paid).toBe(1100000 - 480000);
 	});
+
+	it('the parts of other sources go into their categories: one person\'s categories add up to what they transfer', () => {
+		const items = simItems(cells, expenses);
+		const p = payments(items, cards, [ME, HER]);
+		for (const who of [ME, HER]) {
+			const sums = categorySums(items, { mode: 'whom', on: cards, people: new Set([who]), outside: true });
+			const total = [...sums.values()].reduce((n, v) => n + v, 0);
+			const me = p.people.find((x) => x.personId === who)!;
+			expect(total, `person ${who}`).toBe(me.transfer + me.already);
+		}
+		// her half of the tax paid from her account is mine here, and less of hers; without the option — nothing
+		expect(categorySums(items, { mode: 'whom', on: cards, people: new Set([ME]), outside: true }).get(TAX)).toBe(150000);
+		expect(categorySums(items, { mode: 'whom', on: cards, people: new Set([HER]), outside: true }).get(TAX)).toBe(-150000);
+		expect(categorySums(items, { mode: 'whom', on: cards, people: new Set([ME]) }).get(TAX)).toBeUndefined();
+		// as paid nothing moves; together the two cancel out
+		expect(categorySums(items, { mode: 'paid', on: cards, people: new Set([ME]), outside: true }).get(TAX)).toBeUndefined();
+		expect(categorySums(items, { mode: 'whom', on: cards, people: new Set([ME, HER]), outside: true }).get(TAX) ?? 0).toBe(0);
+		// one item's share of what is shown
+		expect(itemShare(items[4], { mode: 'whom', on: cards, people: new Set([ME]), outside: true })).toBe(150000);
+	});
+
+	it('the plan as a source: whole, or what it still expects beyond the fact; a cell switched off gives none', () => {
+		const cs = [
+			{ categoryId: FOOD, personId: ME, plan: 700000, fact: 600000 },
+			{ categoryId: TAX, personId: HER, plan: 300000, fact: null },
+			{ categoryId: OUT, personId: ME, plan: 50000, fact: 80000 },
+			{ categoryId: GIFT, personId: HER, plan: 90000, fact: null, off: true }
+		];
+		expect(planItems(cs, 'fact')).toEqual([]);
+		expect(planItems(cs, 'plan').map((x) => [x.key, x.source, x.amount])).toEqual([[`p${FOOD}:${ME}`, PLAN, 700000], [`p${TAX}:${HER}`, PLAN, 300000], [`p${OUT}:${ME}`, PLAN, 50000]]);
+		expect(planItems(cs, 'both').map((x) => [x.categoryId, x.amount])).toEqual([[FOOD, 100000], [TAX, 300000]]);
+	});
 });
 
 describe('the cards as their statements charge them', () => {
-	const it0 = (id: number, source: string, amount: number, personId = 1) => ({ id, categoryId: 10, personId, source, amount, date: '2026-01-05', note: null, parts: [] });
+	const it0 = (id: number, source: string, amount: number, personId = 1) => ({ key: `e${id}`, id, categoryId: 10, personId, source, amount, date: '2026-01-05', note: null, parts: [] });
 	it('a card whose records fall short of its bill gets the difference as «not yet sorted»; one that matches — nothing', () => {
 		const items = [it0(1, 'card:1111', 40000), it0(2, 'card:1111', 10000), it0(3, 'card:2222', 30000, 2), it0(4, 'bank', 5000)];
 		const gaps = gapItems(items, [
@@ -102,8 +146,8 @@ describe('the cards as their statements charge them', () => {
 			{ card: '3333', personId: 2, bill: 7000 }
 		]);
 		expect(gaps).toEqual([
-			{ id: null, categoryId: GAP, personId: 1, source: 'card:1111', amount: 4130, date: null, note: null, parts: [] },
-			{ id: null, categoryId: GAP, personId: 2, source: 'card:3333', amount: 7000, date: null, note: null, parts: [] }
+			{ key: 'g1111', id: null, categoryId: GAP, personId: 1, source: 'card:1111', amount: 4130, date: null, note: null, parts: [] },
+			{ key: 'g3333', id: null, categoryId: GAP, personId: 2, source: 'card:3333', amount: 7000, date: null, note: null, parts: [] }
 		]);
 		// taken with the records, each card's sum is its bill, and the transfers follow it
 		const all = [...items, ...gaps];
@@ -117,3 +161,32 @@ describe('the cards as their statements charge them', () => {
 	});
 });
 
+
+describe('searches kept under a name', () => {
+	it('are made safe, and know when the screen is as they keep it', async () => {
+		const { cleanView, cleanViews, sameView } = await import('./sim.js');
+		const v = cleanView({ id: 'abc1', name: '  На общий счёт ', off: ['bank', 'cash', 'bank', 5], outside: true, mode: 'whom', cardMode: 'x', data: 'both', view: 2, out: [7], cut: { 3: 25 }, drop: ['e1'] })!;
+		expect(v).toEqual({ id: 'abc1', name: 'На общий счёт', off: ['bank', 'cash'], outside: true, mode: 'whom', cardMode: 'bill', data: 'both', view: 2, out: [7], cut: { 3: 25 } });
+		expect(cleanView({ name: ' ' })).toBeNull();
+		expect(cleanView({ name: 'x', id: '<b>' })!.id).toMatch(/^[a-z0-9]+$/);
+		expect(cleanViews([{ name: 'a' }, null, { name: '' }, 'x'])).toHaveLength(1);
+		expect(cleanViews('x')).toEqual([]);
+		const { id: _i, name: _n, ...now } = v;
+		expect(sameView(v, { ...now, off: ['cash', 'bank'] })).toBe(true);
+		expect(sameView(v, { ...now, view: 'all' })).toBe(false);
+		expect(sameView(v, { ...now, cut: { 3: 10 } })).toBe(false);
+	});
+});
+
+describe('the searches on the server', () => {
+	it('one list for the family, kept clean', async () => {
+		const { openDb } = await import('./server/db.js');
+		const { listViews, saveViews } = await import('./server/simViews.js');
+		const { sqlite: db } = openDb(':memory:');
+		expect(listViews(db)).toEqual([]);
+		saveViews(db, [{ id: 'a1', name: 'Перевод', off: ['bank'] }, { name: '' }]);
+		expect(listViews(db).map((v) => [v.id, v.name, v.off, v.mode])).toEqual([['a1', 'Перевод', ['bank'], 'paid']]);
+		saveViews(db, []);
+		expect(listViews(db)).toEqual([]);
+	});
+});

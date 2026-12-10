@@ -4,7 +4,7 @@ import { openDb } from './db.js';
 import { InputError, listPeople } from './budget.js';
 import { deleteExpense, listExpenses, saveExpense } from './expenses.js';
 import { getFrame, listCategories, mergeCategories, saveCategory, setCell } from './frame.js';
-import { approvePlan, closeMonth, guardMonth, monthState, reopenMonth, setMonthNote, unapprovePlan } from './months.js';
+import { approvePlan, closeMonth, guardMonth, monthPad, monthState, reopenMonth, setMonthNote, setMonthPad, unapprovePlan } from './months.js';
 
 function setup() {
 	const { sqlite: db } = openDb(':memory:');
@@ -139,5 +139,22 @@ describe('the month\'s phases', () => {
 		expect(r.changed).toEqual([]);
 		// of one person only
 		expect(monthReview(f.categories, f.cells, [b.id], false).over.map((x) => x.name)).toEqual(['Подарок']);
+	});
+});
+
+describe("the month's notepad", () => {
+	it('keeps formatted words of its own, cleaned, in a closed month too; an empty one is nothing', () => {
+		const { db } = setup();
+		expect(monthPad(db, M)).toBeNull();
+		closeMonth(db, M, 'итог');
+		expect(setMonthPad(db, M, '<p>Карта <b>1+2</b> = 3</p><script>x</script><img src=x onerror=y>')).toBe('<p>Карта <b>1+2</b> = 3</p>x');
+		expect(monthPad(db, M)).toBe('<p>Карта <b>1+2</b> = 3</p>x');
+		expect(monthState(db, M)).toMatchObject({ note: 'итог' });
+		// a page of reckonings is longer than a note
+		const long = `<p>${'1+2=3 '.repeat(3000)}</p>`;
+		expect(setMonthPad(db, M, long)).toBe(long);
+		expect(setMonthPad(db, M, '<p><br></p>')).toBeNull();
+		expect(monthPad(db, '2026-11')).toBeNull();
+		expect(() => setMonthPad(db, 'x', 'a')).toThrow(InputError);
 	});
 });

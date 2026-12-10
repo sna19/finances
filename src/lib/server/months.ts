@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { addMonths, isMonth } from '../money.js';
 import type { MonthState } from '../month.js';
 import { InputError } from './budget.js';
+import { cleanRich, PAD_MAX } from '../rich.js';
 
 /** The month's phases on the server: approving its plan, closing it, its conclusions — and what each forbids. */
 
@@ -52,6 +53,21 @@ export function setMonthNote(db: Database.Database, month: unknown, note: unknow
 	monthState(db, month);
 	put(db, month as string, 'note = ?', clean(note));
 }
+/**
+ * The month's notepad (owner 10.12.2026: «не было куда записать контрольные суммы»): formatted words of its own, the
+ * same whichever person is looked at, written in a closed month too — they change no number.
+ */
+export function monthPad(db: Database.Database, month: unknown): string | null {
+	if (!isMonth(month)) throw new InputError('month must be YYYY-MM');
+	return (db.prepare('select pad from month_states where month = ?').get(month) as { pad: string | null } | undefined)?.pad ?? null;
+}
+export function setMonthPad(db: Database.Database, month: unknown, pad: unknown) {
+	monthState(db, month);
+	const html = cleanRich(pad, PAD_MAX);
+	put(db, month as string, 'pad = ?', html);
+	return html;
+}
+
 /** The conclusions of the month before: read again when this one is planned */
 export function prevNote(db: Database.Database, month: string): { month: string; note: string } | null {
 	const m = addMonths(month, -1);

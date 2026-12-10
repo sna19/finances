@@ -9,6 +9,14 @@
 	import Banknote from '@lucide/svelte/icons/banknote';
 	import PenLine from '@lucide/svelte/icons/pen-line';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
+	import Bookmark from '@lucide/svelte/icons/bookmark';
+	import BookmarkPlus from '@lucide/svelte/icons/bookmark-plus';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Save from '@lucide/svelte/icons/save';
+	import Undo2 from '@lucide/svelte/icons/undo-2';
+	import Split from '@lucide/svelte/icons/split';
 	import HelpIcon from '#lib/help/HelpIcon.svelte';
 	import Money from '#lib/Money.svelte';
 	import MonthNav from '#lib/MonthNav.svelte';
@@ -19,7 +27,7 @@
 	import { addMonths, fmt } from '#lib/money.js';
 	import { colorOf } from '#lib/palette.js';
 	import { assignParts } from '#lib/shared.js';
-	import { CUTS, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, GAP, gapItems, payments, simItems, simulate, topParts, type Scenario } from '#lib/sim.js';
+	import { CUTS, categorySums, cleanScenario, cutPlans, emptyScenario, factorOf, GAP, gapItems, isEmptyScenario, itemShare, payments, planItems, sameView, SIM_DATA, simItems, simulate, topParts, type Scenario, type SimData, type SimItem, type SimView } from '#lib/sim.js';
 	import type { BillGap } from '#lib/statements.js';
 	import type { Category, Cell } from '#lib/frame.js';
 	import type { Expense } from '#lib/month.js';
@@ -59,9 +67,15 @@
 	}
 	onMount(() => {
 		load();
+		api('/api/sim-views')
+			.then((v) => (views = v))
+			.catch(() => {});
 		try {
 			if (localStorage.getItem(MODE) === 'whom') mode = 'whom';
 			if (localStorage.getItem(CARDS) === 'records') cardMode = 'records';
+			const d = localStorage.getItem(DATA);
+			if (SIM_DATA.includes(d as SimData)) dataMode = d as SimData;
+			if (localStorage.getItem(OUTSIDE) === 'no') outside = false;
 			const o = JSON.parse(localStorage.getItem(OFF) ?? '[]');
 			if (Array.isArray(o)) off = o.filter((x): x is string => typeof x === 'string');
 		} catch {
@@ -82,7 +96,7 @@
 	function save(next: Scenario) {
 		sc = next;
 		try {
-			if (!next.out.length && !Object.keys(next.cut).length) localStorage.removeItem(KEY(ui.month));
+			if (isEmptyScenario(next)) localStorage.removeItem(KEY(ui.month));
 			else localStorage.setItem(KEY(ui.month), JSON.stringify(next));
 		} catch {
 			/* a private window keeps it until the page is left */
@@ -100,6 +114,8 @@
 		else delete cut[id];
 		save({ ...sc, cut });
 	}
+	/** a single expense left out of the month, or taken back */
+	const toggleDrop = (key: string) => save({ ...sc, drop: sc.drop.includes(key) ? sc.drop.filter((k) => k !== key) : [...sc.drop, key] });
 
 	// ── the month's expenses: as paid, or by whom they were for ───────────────────────────────────────────────────
 	const MODE = 'finances-balance-mode';
@@ -133,12 +149,42 @@
 	}
 	let gapOpen = $state(false);
 
+	// ── what was, what is planned, or both (the owner 10.12.2026) ─────────────────────────────────────────────────
+	const DATA = 'finances-sim-data';
+	let dataMode = $state<SimData>('fact');
+	function setData(d: SimData) {
+		dataMode = d;
+		try {
+			localStorage.setItem(DATA, d);
+		} catch {
+			/* a private window */
+		}
+	}
+
 	// ── where the money came from: a card, the bank, cash, typed by hand — some may be taken alone ───────────────────
 	/** the record by record month: each knows its source and its parts for someone else */
-	const records = $derived(data ? simItems(data.cells, data.expenses) : []);
+	const records = $derived(data && dataMode !== 'plan' ? simItems(data.cells, data.expenses) : []);
 	/** by the statements: each card's difference from its bill — not yet in a category — goes in too */
-	const gaps = $derived(cardMode === 'bill' ? gapItems(records, bills) : []);
-	const items = $derived([...records, ...gaps]);
+	const gaps = $derived(cardMode === 'bill' && dataMode !== 'plan' ? gapItems(records, bills) : []);
+	/** the plan as a source of its own: whole, or what it still expects beyond the fact */
+	const plans = $derived(data ? planItems(data.cells, dataMode) : []);
+	const items = $derived([...records, ...gaps, ...plans]);
+	/** the single expenses left out in the scenario, and what is kept */
+	const dropped = $derived(new Set(sc.drop));
+	const kept = $derived(items.filter((it) => !dropped.has(it.key)));
+	/** the parts between the two of the sources not taken: in the transfers and, by whom, in the categories (the owner 10.12.2026) */
+	const OUTSIDE = 'finances-sim-outside';
+	let outside = $state(true);
+	function setOutside(v: boolean) {
+		outside = v;
+		try {
+			localStorage.setItem(OUTSIDE, v ? 'yes' : 'no');
+		} catch {
+			/* a private window */
+		}
+	}
+	const between = (it: SimItem) => it.parts.filter((p) => p.forPersonId !== null && p.forPersonId !== it.personId && !p.returned).reduce((n, p) => n + p.amount, 0);
+	const outsideParts = $derived(kept.filter((it) => !on(it.source)).reduce((n, it) => n + between(it), 0));
 	/** the differences of the cards taken: what the sums hold beyond the categories */
 	const gapTaken = $derived(gaps.filter((g) => on(g.source) && shownIds.has(g.personId)).reduce((n, g) => n + g.amount, 0));
 	const OFF = 'finances-sim-off';
@@ -155,7 +201,7 @@
 	}
 	const on = (k: string) => !off.includes(k);
 	const toggleSrc = (k: string) => setOff(on(k) ? [...off, k] : off.filter((x) => x !== k));
-	const SRC_ORDER = ['bank', 'cash', 'other'];
+	const SRC_ORDER = ['bank', 'cash', 'other', 'plan'];
 	const sources = $derived.by(() => {
 		const by = new Map<string, { key: string; amount: number; payers: Map<number, number>; name: string | null }>();
 		for (const it of items) {
@@ -178,8 +224,12 @@
 	const none = $derived(sources.length > 0 && sources.every((s) => !on(s.key)));
 	const takenNames = $derived(sources.filter((s) => on(s.key)).map(srcLabel).join(', '));
 
-	const sums = $derived(categorySums(items, { mode, on, people: shownIds }));
-	const rows = $derived([...leaves.map((c) => ({ id: c.id, groupId: c.parentId, amount: sums.get(c.id) ?? 0 })), { id: GAP, groupId: GAP, amount: sums.get(GAP) ?? 0 }].filter((r) => r.amount !== 0));
+	const opts = $derived({ mode, on, people: shownIds, outside });
+	const sums = $derived(categorySums(items, opts));
+	const keptSums = $derived(categorySums(kept, opts));
+	const rows = $derived(
+		[...leaves.map((c) => ({ id: c.id, groupId: c.parentId, amount: sums.get(c.id) ?? 0, kept: keptSums.get(c.id) ?? 0 })), { id: GAP, groupId: GAP, amount: sums.get(GAP) ?? 0, kept: keptSums.get(GAP) ?? 0 }].filter((r) => r.amount !== 0 || r.kept !== 0)
+	);
 	const res = $derived(simulate(rows, sc));
 	const afterOf = (id: number) => res.rows.find((r) => r.id === id)?.after ?? 0;
 	const name = (id: number | null) => (id === null || id === 0 ? t('sum.loose') : id === GAP ? t('sim.gap') : (data?.categories.find((c) => c.id === id)?.name ?? ''));
@@ -203,6 +253,20 @@
 	let open = $state<number[]>([]);
 	const toggle = (id: number) => (open = open.includes(id) ? open.filter((x) => x !== id) : [...open, id]);
 
+	// ── a category's expenses, one by one (the owner 10.12.2026: «нажать на категорию — и откроется дерево всех расходов») ──
+	let openCats = $state<number[]>([]);
+	const toggleCat = (id: number) => (openCats = openCats.includes(id) ? openCats.filter((x) => x !== id) : [...openCats, id]);
+	const srcText = (source: string) => (source.startsWith('card:') ? `••${source.slice(5)}` : t(`sim.src.${source}` as 'sim.src.bank'));
+	/** what an item is called: its note, or what kind of sum it is */
+	const itemName = (it: SimItem) => it.note || (it.key.startsWith('h') ? t('sim.item.hand') : it.key.startsWith('p') ? t('sim.item.plan') : it.key.startsWith('g') ? t('sim.gap') : srcText(it.source));
+	/** the items of a category as the sums shown count them, the biggest first */
+	const catItems = (id: number) =>
+		items
+			.filter((it) => it.categoryId === id)
+			.map((it) => ({ it, share: itemShare(it, opts), outside: !on(it.source) }))
+			.filter((x) => x.share !== 0)
+			.sort((a, b) => Math.abs(b.share) - Math.abs(a.share));
+
 	// ── the picture: two bars on one scale, the groups in a fixed order, the income as a mark ─────────────────────
 	const SLOTS = { light: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4'], dark: ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181'] };
 	const shownParts = $derived(topParts(groups.map((g) => ({ key: g.id, amount: g.before })), 6));
@@ -221,7 +285,7 @@
 		return out;
 	}
 	/** who pays the sources taken, and how much each transfers with the parts «за кого» settled — in the scenario */
-	const pay = $derived(payments(items, on, (data?.people ?? []).map((p) => p.id), factorOf(sc)));
+	const pay = $derived(payments(kept, on, (data?.people ?? []).map((p) => p.id), factorOf(sc), outside));
 	const two = $derived((data?.people.length ?? 0) > 1 && !none);
 	const payTransfer = $derived(pay.people.reduce((n, p) => n + Math.max(0, p.transfer), 0));
 	/** one scale for every bar of the screen: the groups and the payers are read against each other */
@@ -234,16 +298,23 @@
 	const changeText = (c: (typeof res.changes)[number]) => (c.kind === 'out' ? `${t('sim.without')} «${name(c.id)}»` : `«${name(c.id)}» −${c.pct}%`);
 	/** a group left out whole reads as one line, not as each of its categories */
 	const changes = $derived.by(() => {
-		const out: { key: string; label: string; pct?: number; less: number }[] = [];
+		const out: { key: string; label: string; pct?: number; less: number; undo: () => void }[] = [];
 		const done = new Set<number>();
 		for (const g of groups) {
 			const ids = g.items.map((r) => r.id);
 			if (g.id !== 0 && ids.length > 1 && ids.every(isOut)) {
-				out.push({ key: `g${g.id}`, label: `${t('sim.without')} «${g.name}»`, less: g.before - g.after });
+				const less = g.items.reduce((n, r) => n + (r.kept ?? r.amount), 0) - g.after;
+				out.push({ key: `g${g.id}`, label: `${t('sim.without')} «${g.name}»`, less, undo: () => setOut(ids, false) });
 				ids.forEach((i) => done.add(i));
 			}
 		}
-		for (const c of res.changes) if (!done.has(c.id)) out.push({ key: `c${c.id}`, label: c.kind === 'out' ? changeText(c) : `«${name(c.id)}»`, pct: c.kind === 'cut' ? c.pct : undefined, less: c.less });
+		for (const c of res.changes) if (!done.has(c.id)) out.push({ key: `c${c.id}`, label: c.kind === 'out' ? changeText(c) : `«${name(c.id)}»`, pct: c.kind === 'cut' ? c.pct : undefined, less: c.less, undo: () => (c.kind === 'out' ? setOut([c.id], false) : setCut(c.id, 0)) });
+		// a single expense left out: what it gave to the sums shown
+		for (const it of items)
+			if (dropped.has(it.key)) {
+				const less = itemShare(it, opts);
+				if (less) out.push({ key: `d${it.key}`, label: `${t('sim.without')} «${itemName(it)}» · ${name(it.categoryId)}`, less, undo: () => toggleDrop(it.key) });
+			}
 		return out.sort((a, b) => b.less - a.less);
 	});
 	const shekels = (n: number) => fmt(Math.round(n / 100) * 100, i18n.locale);
@@ -251,7 +322,7 @@
 		const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 		const lines = changes.map((c) => `<li>${esc(c.label)}${c.pct ? ` −${c.pct}%` : ''}: −${shekels(c.less)}</li>`).join('');
 		const who = ui.view === 'all' ? t('view.all') : (shown[0]?.name ?? '');
-		const from = filtered ? `<p>${esc(t('sim.src'))}: ${esc(takenNames)}</p>` : '';
+		const from = (filtered ? `<p>${esc(t('sim.src'))}: ${esc(takenNames)}</p>` : '') + (dataMode !== 'fact' ? `<p>${esc(t('sim.data'))}: ${esc(t(`sim.data.${dataMode}`))}</p>` : '');
 		const transfers = two ? `<p>${esc(t('sim.pay.transfer'))}: ${pay.people.map((p) => `${esc(person(p.personId)?.name ?? '')} ${shekels(p.transfer)}`).join(' · ')}</p>` : '';
 		const body = `<p><b>${esc(t('sim.title'))} · ${esc(monthName(ui.month))} · ${esc(who)}</b></p>${from}<p>${esc(t('sim.asis'))}: ${shekels(res.before)} → ${esc(t('sim.scenario'))}: ${shekels(res.after)} (−${shekels(less)})</p>${lines ? `<ul>${lines}</ul>` : ''}${transfers}<p></p>`;
 		openDiary({ kind: 'decide', subject: `month:${next}`, body });
@@ -282,6 +353,46 @@
 		}
 	}
 	const person = (id: number) => data?.people.find((p) => p.id === id);
+
+	// ── searches kept under a name (the owner 10.12.2026: «сохранить поиск и дать ему имя») ────────────────────────
+	let views = $state<SimView[]>([]);
+	const nowView = $derived({ off, outside, mode, cardMode, data: dataMode, view: ui.view, out: sc.out, cut: sc.cut });
+	const current = $derived(views.find((v) => sameView(v, nowView)) ?? null);
+	let viewsOpen = $state(false);
+	let viewName = $state('');
+	async function keepViews(next: SimView[]) {
+		try {
+			views = await api('/api/sim-views', { views: next });
+		} catch (e) {
+			problem = (e as Error).message;
+		}
+	}
+	function applyView(v: SimView) {
+		setOff(v.off);
+		setOutside(v.outside);
+		setMode(v.mode);
+		setCardMode(v.cardMode);
+		setData(v.data);
+		if (v.view === 'all' || data?.people.some((p) => p.id === v.view)) ui.setView(v.view);
+		save({ ...sc, out: v.out, cut: v.cut });
+	}
+	async function addView() {
+		const n = viewName.trim();
+		if (!n) return;
+		await keepViews([...views, { id: '', name: n, ...nowView }]);
+		viewName = '';
+		toast = `${t('sim.views.saved')}: ${n}`;
+	}
+	const describe = (v: SimView) =>
+		[
+			t(`sim.data.${v.data}`),
+			t(v.mode === 'whom' ? 'part.whom' : 'part.paid'),
+			v.view === 'all' ? t('view.all') : (person(v.view)?.name ?? ''),
+			v.off.length ? `${t('sim.views.off')}: ${v.off.length}` : '',
+			v.out.length || Object.keys(v.cut).length ? t('sim.views.scen') : ''
+		]
+			.filter(Boolean)
+			.join(' · ');
 	const tint = (id: number) => {
 		const p = person(id);
 		return p ? colorOf(p.color)[ui.dark ? 'dark' : 'light'] : 'var(--muted)';
@@ -329,7 +440,7 @@
 {/snippet}
 
 {#snippet srcIcon(s: (typeof sources)[number])}
-	{#if s.card}<span class="dot" style:--c={tint(s.personId)}></span><CreditCard size={14} />{:else if s.key === 'bank'}<Landmark size={14} />{:else if s.key === 'cash'}<Banknote size={14} />{:else}<PenLine size={14} />{/if}
+	{#if s.card}<span class="dot" style:--c={tint(s.personId)}></span><CreditCard size={14} />{:else if s.key === 'bank'}<Landmark size={14} />{:else if s.key === 'cash'}<Banknote size={14} />{:else if s.key === 'plan'}<ClipboardList size={14} />{:else}<PenLine size={14} />{/if}
 {/snippet}
 
 <div class="head">
@@ -345,6 +456,25 @@
 {#if data}
 	<ViewSwitch people={data.people} />
 
+	<!-- the owner 10.12.2026: «сохранить поиск и дать ему имя, а потом воспользоваться» -->
+	<div class="srcs" role="group" aria-label={t('sim.views')}>
+		<span class="slab"><Bookmark size={14} /> {t('sim.views.short')} <HelpIcon topic="sim.views" /></span>
+		{#each views as v (v.id)}
+			<button class="chip view" class:on={current?.id === v.id} aria-pressed={current?.id === v.id} title={describe(v)} onclick={() => applyView(v)}><bdi>{v.name}</bdi></button>
+		{/each}
+		<button class="chip all" onclick={() => (viewsOpen = true)}>
+			{#if views.length}<Pencil size={13} /> {t('sim.views.manage')}{:else}<BookmarkPlus size={14} /> {t('sim.views.save')}{/if}
+		</button>
+	</div>
+
+	<div class="srcs" role="group" aria-label={t('sim.data')}>
+		<!-- the owner 10.12.2026: «играть данными: и только реальными, и только запланированными, и вместе» -->
+		<span class="slab">{t('sim.data')} <HelpIcon topic="sim.data" /></span>
+		<div class="seg2 inline" role="radiogroup" aria-label={t('sim.data')}>
+			{#each SIM_DATA as d (d)}<button role="radio" aria-checked={dataMode === d} class:on={dataMode === d} onclick={() => setData(d)}>{t(`sim.data.${d}`)}</button>{/each}
+		</div>
+	</div>
+
 	{#if sources.length > 1}
 		<!-- the owner 6.12.2026: «не только по группам и категориям, но и по карточкам (хочу взять только карточку X Y)» -->
 		<div class="srcs" role="group" aria-label={t('sim.src')}>
@@ -357,6 +487,14 @@
 			{#if filtered}<button class="chip all" onclick={() => setOff([])}><RotateCcw size={13} /> {t('sim.src.all')}</button>{/if}
 			{#if !none && sources.length > 2}<button class="chip all" onclick={() => setOff(sources.map((x) => x.key))}>{t('sim.src.clear')}</button>{/if}
 		</div>
+		{#if filtered && !none && outsideParts && (data.people.length ?? 0) > 1}
+			<!-- the owner 10.12.2026: «включить в сумму перевод, не относящийся к расходу отфильтрованной карточки» -->
+			<div class="srcs" role="group" aria-label={t('sim.outside')}>
+				<button class="chip" class:on={outside} aria-pressed={outside} onclick={() => setOutside(!outside)}><Split size={14} /><bdi>{t('sim.outside')}</bdi><span class="camt"><Money value={outsideParts} cents="none" /></span></button>
+				<HelpIcon topic="sim.outside" />
+				{#if outside && mode === 'paid'}<span class="slab">{t('sim.outside.paid')}</span>{/if}
+			</div>
+		{/if}
 	{/if}
 	{#if bills.length}
 		<!-- the owner 9.12.2026: «мне очень очень важно, чтобы реальные цифры были в симуляторе» -->
@@ -374,7 +512,7 @@
 			<button role="radio" aria-checked={mode === 'paid'} class:on={mode === 'paid'} onclick={() => setMode('paid')}>{t('part.paid')}</button>
 			<button role="radio" aria-checked={mode === 'whom'} class:on={mode === 'whom'} onclick={() => setMode('whom')}>{t('part.whom')}</button>
 		</div>
-		<p class="cap">{t('sim.scenario')}{#if filtered && !none} · <bdi>{takenNames}</bdi>{/if}</p>
+		<p class="cap">{t('sim.scenario')}{dataMode !== 'fact' ? ` · ${t(`sim.data.${dataMode}`)}` : ''}{#if filtered && !none}{' · '}<bdi>{takenNames}</bdi>{/if}{#if current}{' · '}<Bookmark size={12} /> <bdi>{current.name}</bdi>{/if}</p>
 		<p class="big"><Money value={res.after} cents="none" /></p>
 		{#if less}<p class="was">{t('sim.was')} <Money value={res.before} cents="none" /> · <b class="up num">−<Money value={less} cents="none" /> ({pctOf(less, res.before)}%)</b></p>{/if}
 		{#if gapTaken}
@@ -419,7 +557,7 @@
 			<!-- the owner 6.12.2026: «график расходов показывает не только расходы, но и оплату, чтобы я увидел, сколько каждый должен перевести» -->
 			<section class="card" use:foldable={'sim:pay'} aria-label={t('sim.pay')}>
 				<h2>{t('sim.pay')} <HelpIcon topic="sim.pay" /></h2>
-				<p class="muted sub">{#if filtered}{t('sim.src')}: <bdi>{takenNames}</bdi>{:else}{t('sim.src.every')}{/if}{#if res.changes.length} · {t('sim.pay.inScenario')}{/if}</p>
+				<p class="muted sub">{#if filtered}{t('sim.src')}: <bdi>{takenNames}</bdi>{:else}{t('sim.src.every')}{/if}{#if changes.length} · {t('sim.pay.inScenario')}{/if}</p>
 				<div class="bars">
 					{@render pbar(t('part.paid'), pay.people.map((p) => ({ id: p.personId, amount: p.paid })), pay.paid)}
 					{@render pbar(t('sim.pay.transfer'), pay.people.map((p) => ({ id: p.personId, amount: Math.max(0, p.transfer) })), payTransfer)}
@@ -466,7 +604,7 @@
 								<li>
 									<span class="fw">
 										<bdi class="bidi">{f.note || name(f.categoryId)}</bdi>
-										<small>{#if f.date}{f.date.slice(8)}.{f.date.slice(5, 7)} · {/if}<span class="dot" style:--c={tint(f.from)}></span>{person(f.from)?.name} <ArrowRight size={12} class="arr" /> <span class="dot" style:--c={tint(f.to)}></span>{person(f.to)?.name}{#if f.returned} · {t('sim.pay.already')}{/if}{#if filtered && !f.inside} · {t('sim.pay.outside')}{/if}</small>
+										<small>{#if f.date}{f.date.slice(8)}.{f.date.slice(5, 7)} · {/if}<span class="dot" style:--c={tint(f.from)}></span>{person(f.from)?.name} <ArrowRight size={12} class="arr" /> <span class="dot" style:--c={tint(f.to)}></span>{person(f.to)?.name}{f.returned ? ` · ${t('sim.pay.already')}` : ''}{filtered && !f.inside ? ` · ${t('sim.pay.outside')}` : ''}</small>
 									</span>
 									<span class="n"><Money value={f.amount} cents="none" /></span>
 								</li>
@@ -479,14 +617,18 @@
 
 		<section class="card" use:foldable={'sim:changes'} aria-label={t('sim.changes')}>
 			<h2>{t('sim.changes')} <HelpIcon topic="sim.next" /></h2>
-			{#if !res.changes.length}
+			{#if !changes.length}
 				<p class="muted">{t('sim.none')}</p>
 			{:else}
 				<ul class="changes">
 					{#each changes as c (c.key)}
-						<li><span><bdi>{c.label}</bdi>{#if c.pct} <span class="num">−{c.pct}%</span>{/if}</span><span class="n">−<Money value={c.less} cents="none" /></span></li>
+						<li>
+							<span><bdi>{c.label}</bdi>{#if c.pct} <span class="num">−{c.pct}%</span>{/if}</span>
+							<span class="n">−<Money value={c.less} cents="none" /></span>
+							<button class="undo" aria-label="{t('sim.undo')}: {c.label}" title={t('sim.undo')} onclick={c.undo}><Undo2 size={15} /></button>
+						</li>
 					{/each}
-					<li class="tot"><span>{t('frame.total')}</span><span class="n">−<Money value={less} cents="none" /></span></li>
+					<li class="tot"><span>{t('frame.total')}</span><span class="n">−<Money value={less} cents="none" /></span><span class="undo"></span></li>
 				</ul>
 				<div class="acts">
 					<button onclick={toDiary}><NotebookPen size={16} /> {t('sim.toDiary')}</button>
@@ -515,12 +657,31 @@
 							<ul class="items">
 								{#each g.items as r (r.id)}
 									{@const out = isOut(r.id)}
+									{@const catOpen = openCats.includes(r.id)}
 									<li class:off={out}>
 										<div class="row">
 											<input type="checkbox" checked={!out} aria-label="{t('sim.include')}: {name(r.id)}" onchange={(e) => setOut([r.id], !e.currentTarget.checked)} />
-											<bdi class="bidi cname">{name(r.id)}</bdi>
+											<button class="name cname" aria-expanded={catOpen} aria-label="{t('sim.item.show')}: {name(r.id)}" onclick={() => toggleCat(r.id)}><ChevronDown size={14} class={catOpen ? 'chev open' : 'chev'} /><bdi class="bidi">{name(r.id)}</bdi></button>
 											<span class="amt">{#if afterOf(r.id) !== r.amount}<s><Money value={r.amount} cents="none" /></s>{/if}<Money value={afterOf(r.id)} cents="none" /></span>
 										</div>
+										{#if catOpen}
+											{@const list = catItems(r.id)}
+											<ul class="exps" aria-label="{t('sim.item.show')}: {name(r.id)}">
+												{#each list as x (x.it.key)}
+													{@const gone = dropped.has(x.it.key)}
+													<li class:off={gone}>
+														<input type="checkbox" checked={!gone} aria-label="{t('sim.include')}: {itemName(x.it)}" onchange={() => toggleDrop(x.it.key)} />
+														<span class="fw">
+															<bdi class="bidi">{itemName(x.it)}</bdi>
+															<small>{#if x.it.date}{x.it.date.slice(8)}.{x.it.date.slice(5, 7)} · {/if}<span class="dot" style:--c={tint(x.it.personId)}></span>{person(x.it.personId)?.name} · {srcText(x.it.source)}{x.outside ? ` · ${t('sim.pay.outside')}` : ''}</small>
+														</span>
+														<span class="n">{#if gone}<s><Money value={x.share} cents="none" /></s>{:else}<Money value={x.share} cents="none" />{/if}</span>
+													</li>
+												{:else}
+													<li class="muted">{t('sim.item.none')}</li>
+												{/each}
+											</ul>
+										{/if}
 										{#if !out}
 											<div class="cuts" role="radiogroup" aria-label="{t('sim.cut')}: {name(r.id)}">
 												<span class="muted">{t('sim.cut')}</span>
@@ -571,6 +732,37 @@
 			</section>
 		{/each}
 		<p><a href="/statements">{t('sim.gap.fix')}</a></p>
+	</Sheet>
+{/if}
+
+{#if viewsOpen}
+	<Sheet title={t('sim.views')} sub={describe({ id: '', name: '', ...nowView })} onClose={() => (viewsOpen = false)}>
+		<form
+			class="vadd"
+			onsubmit={(e) => {
+				e.preventDefault();
+				addView();
+			}}
+		>
+			<label>{t('sim.views.name')} <input bind:value={viewName} maxlength="60" placeholder={t('sim.views.namePh')} /></label>
+			<button class="primary" disabled={!viewName.trim()}><BookmarkPlus size={16} /> {t('sim.views.add')}</button>
+		</form>
+		{#if views.length}
+			<ul class="vlist">
+				{#each views as v, i (v.id)}
+					<li>
+						<span class="fw">
+							<input class="vname" value={v.name} maxlength="60" aria-label={t('sim.views.name')} onchange={(e) => e.currentTarget.value.trim() && keepViews(views.map((x, j) => (j === i ? { ...x, name: e.currentTarget.value.trim() } : x)))} />
+							<small>{describe(v)}</small>
+						</span>
+						<button class="icon" aria-label="{t('sim.views.replace')}: {v.name}" title={t('sim.views.replace')} disabled={current?.id === v.id} onclick={() => keepViews(views.map((x, j) => (j === i ? { ...x, ...nowView } : x)))}><Save size={16} /></button>
+						<button class="icon" aria-label="{t('sim.views.delete')}: {v.name}" title={t('sim.views.delete')} onclick={() => keepViews(views.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="muted">{t('sim.views.empty')}</p>
+		{/if}
 	</Sheet>
 {/if}
 
@@ -903,6 +1095,143 @@
 	.chip.all {
 		border-style: dashed;
 	}
+	/* a kept search is a name, not a source left out: it is never struck through */
+	.chip.view bdi {
+		text-decoration: none;
+	}
+	.chip.view.on {
+		background: var(--text);
+		color: var(--bg);
+	}
+	/* a category's expenses, one by one */
+	.exps {
+		margin: 0 0 6px;
+		padding: 0;
+		padding-inline-start: 28px;
+		list-style: none;
+	}
+	.exps li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 44px;
+		border-top: 1px solid var(--line);
+		font-size: 14px;
+	}
+	.exps li .fw {
+		flex: 1;
+	}
+	.exps li.off .fw {
+		opacity: 0.55;
+	}
+	.exps input {
+		width: 18px;
+		height: 18px;
+		flex: none;
+	}
+	.undo {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		flex: none;
+		padding: 0;
+		border: none;
+		border-radius: 6px;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	button.undo:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.vadd {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 8px;
+		margin-bottom: 12px;
+	}
+	.vadd label {
+		display: flex;
+		flex: 1 1 220px;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.vadd input {
+		min-height: 40px;
+		font-size: 16px;
+	}
+	.vadd button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 40px;
+		padding: 0 14px;
+		border: none;
+		border-radius: 10px;
+		background: var(--text);
+		color: var(--bg);
+		font: inherit;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.vadd button:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.vlist {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.vlist li {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 56px;
+		border-top: 1px solid var(--line);
+	}
+	.vlist .fw {
+		flex: 1;
+	}
+	.vname {
+		min-height: 34px;
+		border: 1px solid transparent;
+		border-radius: 6px;
+		background: none;
+		font: inherit;
+		font-weight: 600;
+	}
+	.vname:focus,
+	.vname:hover {
+		border-color: var(--line);
+	}
+	.icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 40px;
+		height: 40px;
+		padding: 0;
+		border: none;
+		border-radius: 8px;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.icon:hover:not(:disabled) {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.icon:disabled {
+		opacity: 0.35;
+		cursor: default;
+	}
 	.sub {
 		margin: -6px 0 10px;
 	}
@@ -1019,10 +1348,14 @@
 	}
 	.changes li {
 		display: flex;
+		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
 		padding: 6px 0;
 		border-bottom: 1px solid var(--line);
+	}
+	.changes li > span:first-child {
+		flex: 1;
 	}
 	.changes .tot {
 		border-bottom: none;
@@ -1106,6 +1439,14 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.name.cname {
+		min-height: 40px;
+		font-weight: 400;
+	}
+	.name.cname bdi {
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.name :global(.chev) {
 		flex: none;

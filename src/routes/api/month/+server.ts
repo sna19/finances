@@ -2,9 +2,10 @@ import { error, json } from '@sveltejs/kit';
 import { getSqlite } from '#lib/server/db.js';
 import { getMonth, InputError, openMonth } from '#lib/server/budget.js';
 import { cardBills } from '#lib/server/statements.js';
+import { monthPad, setMonthPad } from '#lib/server/months.js';
 
 /** the month as the balance shows it, with what the cards' statements charge */
-const full = (m: string) => ({ ...getMonth(getSqlite(), m), bills: cardBills(getSqlite(), m) });
+const full = (m: string) => ({ ...getMonth(getSqlite(), m), bills: cardBills(getSqlite(), m), pad: monthPad(getSqlite(), m) });
 
 /** GET ?m=YYYY-MM — the month's lines with the people and accounts, and the cards' bills of its statements */
 export function GET({ url }) {
@@ -16,10 +17,11 @@ export function GET({ url }) {
 	}
 }
 
-/** POST { month } — start the month from the previous one and the accounts */
+/** POST { month } — start the month from the previous one and the accounts; { month, action: 'pad', pad } — its notepad */
 export async function POST({ request }) {
 	const b = await request.json().catch(() => null);
 	try {
+		if (b?.action === 'pad') return json({ pad: setMonthPad(getSqlite(), b.month, b.pad) });
 		openMonth(getSqlite(), b?.month);
 		return json(full(b.month));
 	} catch (e) {

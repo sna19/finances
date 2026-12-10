@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { familyBalance, personBalance } from '../balance.js';
+import { familyBalance, personBalance, withoutTransfers } from '../balance.js';
 import { evalAmount, fmt, isSum, addMonths } from '../money.js';
 import { openDb } from './db.js';
 import { addLine, deleteLine, editLine, getMonth, InputError, listAccounts, listPeople, openMonth, saveAccount, savePerson } from './budget.js';
@@ -65,6 +65,13 @@ describe('the balance of a month', () => {
 		const f = familyBalance([pa, pb]);
 		expect(f).toMatchObject({ inside: 300000, spent: 2700050, income: 2500025, balance: -200025 });
 		expect(f.balance).toBe(pa.balance + pb.balance);
+		// without the transfers: each one's own money, the family the same
+		const own = withoutTransfers(lines);
+		const oa = personBalance(a.id, own);
+		const ob = personBalance(b.id, own);
+		expect(oa).toMatchObject({ spent: 1200050, passed: 0, balance: -25 });
+		expect(ob).toMatchObject({ income: 1300000, received: 0, balance: -200000 });
+		expect(familyBalance([oa, ob])).toMatchObject({ inside: 0, balance: f.balance });
 		expect(() => editLine(db, lines[0].id, { expr: 'abc' })).toThrow(InputError);
 		expect(() => editLine(db, lines[0].id, { transferTo: a.id })).toThrow(InputError);
 		deleteLine(db, lines[0].id);

@@ -101,6 +101,14 @@ export function familyBalance(balances: PersonBalance[]): FamilyBalance {
 	return { start, spent, income, balance: start + income - spent, inside };
 }
 
+/**
+ * The month without the money the two pass to each other (owner 10.12.2026: «увидеть без и с переводами — это даёт
+ * более точную картину»): each one's own money only — what their own accounts take and bring. The family's total is
+ * the same either way: a transfer between the two is never in it.
+ */
+export const isTransfer = (l: Line) => l.transferTo !== null && l.section !== 'income' && l.section !== 'start';
+export const withoutTransfers = (lines: Line[]) => lines.filter((l) => !isTransfer(l));
+
 /** The lines the next month starts with: what each line hands on, in the same order */
 export function carried(prev: Line[], month: string): Omit<Line, 'id'>[] {
 	return prev

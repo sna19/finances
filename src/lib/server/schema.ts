@@ -160,7 +160,8 @@ export const categoryMonths = sqliteTable(
 /**
  * The month's three phases (2.12.2026): planned — its plan approved — closed. An approved plan is changed only on
  * purpose (the cells keep what was approved in `plan0`); a closed month is not changed at all until it is opened.
- * `note` — the owner's conclusions of the month, shown again when the next one is planned.
+ * `note` — the owner's conclusions of the month, shown again when the next one is planned. `pad` — the month's
+ * notepad (10.12.2026): check sums and reckonings written while the month runs, the same for both people.
  */
 export const monthStates = sqliteTable('month_states', {
 	/** YYYY-MM */
@@ -168,6 +169,7 @@ export const monthStates = sqliteTable('month_states', {
 	approvedAt: text(),
 	closedAt: text(),
 	note: text(),
+	pad: text(),
 	/** where the month's closing stopped (0 — not begun) and what was answered in it (JSON, lib/closing.ts) */
 	closeStep: integer().notNull().default(0),
 	closeData: text(),

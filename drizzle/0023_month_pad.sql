@@ -1,0 +1,1 @@
+ALTER TABLE `month_states` ADD `pad` text;
